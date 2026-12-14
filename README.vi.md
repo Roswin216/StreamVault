@@ -1,6 +1,12 @@
 <div align="center">
 
-# StreamVault
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/streamvault-banner-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/streamvault-banner-light.png" />
+  <img src="./docs/assets/streamvault-banner-dark.png" alt="StreamVault — Ổ đĩa đám mây Telegram Zero-Disk cho Windows" width="100%" />
+</picture>
+
+<br />
 
 **Ổ đĩa đám mây Telegram & công cụ sao lưu Streaming ZIP64 không tốn ổ tạm, giữ nguyên 100% metadata Windows NTFS — viết bằng 100% Pure Rust + React 19.**
 
@@ -15,6 +21,18 @@
 </div>
 
 StreamVault kết hợp trải nghiệm ổ đĩa đám mây kiểu Google Drive (kéo-thả thư mục, đa kho lưu trữ, xem trước ảnh/video HTTP 206 Range, đăng nhập Telegram QR/OTP, tổng quan bộ nhớ đa màu, tùy biến giao diện Material 3 sâu) với chế độ **Tải tệp/thư mục không nén** (tương thích 2 chiều với [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) & [`senapati484/teledrive`](https://github.com/senapati484/teledrive)) và động cơ **Zero-Disk Streaming ZIP64** chuyên sao lưu thư mục 100+ GB trên máy Windows ít dung lượng trống mà vẫn giữ nguyên **100% metadata NTFS** (`CreationTime`, `LastWriteTime`, `LastAccessTime` chính xác 100 ns, thuộc tính ẩn/hệ thống, thư mục rỗng và đường dẫn dài `\\?\` > 260 ký tự).
+
+## Hình ảnh thực tế
+
+| Không gian làm việc Windows Native (AMOLED + Aurora) | Tổng quan bộ nhớ đa loại tệp |
+| :---: | :---: |
+| ![Giao diện chính StreamVault](./docs/screenshots/drive-workspace.png) | ![Tổng quan bộ nhớ StreamVault](./docs/screenshots/storage-overview.png) |
+
+<p align="center">
+  <img src="./docs/screenshots/appearance-themes.png" alt="Tùy biến giao diện StreamVault — 12 App Icons & 10 màu Material 3" width="88%" />
+  <br />
+  <sub><em>Tùy biến Material 3 chuyên sâu — 12 App Icons, 10 màu chủ đề, 4 phong cách màu, Light / Dark / AMOLED & Liquid Glass</em></sub>
+</p>
 
 ## Kiến trúc tổng quan
 
@@ -63,3 +81,16 @@ Tải gói **`StreamVault-v0.2.1-windows-x64.zip`** tại [**GitHub Releases**](
 ```
 
 Xem chi tiết toàn bộ tiến trình phát triển tại [CHANGELOG.vi.md](./CHANGELOG.vi.md) (hoặc [CHANGELOG.md](./CHANGELOG.md)).
+
+## Ghi chú phát triển
+
+Dự án được xây dựng theo hình thức kết hợp giữa người và AI: tác giả lên ý tưởng, phương án kỹ thuật, định hướng tính năng, thiết kế trải nghiệm và kiểm thử thực tế trên Windows/Telegram; AI hỗ trợ biên dịch/hiện thực hóa các thuật toán và logic cốt lõi bằng Rust cùng bộ kiểm thử tự động.
+
+## Ghi nguồn & Cảm hứng (Credits & Inspiration)
+
+StreamVault được viết mới hoàn toàn từ đầu bằng Pure Rust và React 19 (giấy phép [Apache-2.0](./LICENSE)), lấy cảm hứng thiết kế và xây dựng chuẩn tương thích dữ liệu 2 chiều với 2 dự án mã nguồn mở xuất sắc:
+
+- [**Mahmud0808/TeleDrive**](https://github.com/Mahmud0808/TeleDrive) — Cảm hứng về bố cục Cài đặt & Giao diện Material 3 Expressive (App Icons, bảng màu Material 3), thanh `StorageBar` phân loại dung lượng, và tương thích chuẩn caption `td1:`.
+- [**senapati484/teledrive**](https://github.com/senapati484/teledrive) — Cảm hứng về giao diện ổ đĩa phong cách Google Drive gọn gàng, thống kê dung lượng đa kho, và tương thích chuẩn chỉ mục ghim `teledrive_index gz:`.
+
+Nếu bạn thích StreamVault, hãy dành tặng ⭐ cho cả 2 dự án gốc trên để ủng hộ các tác giả nhé!

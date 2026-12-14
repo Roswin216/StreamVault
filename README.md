@@ -1,6 +1,12 @@
 <div align="center">
 
-# StreamVault
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/streamvault-banner-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/streamvault-banner-light.png" />
+  <img src="./docs/assets/streamvault-banner-dark.png" alt="StreamVault — Zero-disk Telegram Cloud Drive for Windows" width="100%" />
+</picture>
+
+<br />
 
 **Zero-disk streaming ZIP64 Telegram Cloud Drive & NTFS-preserving backup engine — built in 100% pure Rust + React 19.**
 
@@ -15,6 +21,18 @@
 </div>
 
 StreamVault combines a Google-Drive-style visual workspace (drag-and-drop folders, multi-vaults, instant HTTP 206 media streaming, QR/OTP Telegram sign-in, multi-category storage overview, deep Material 3 theming) with **Direct Uncompressed Upload** (2-way compatible with [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) & [`senapati484/teledrive`](https://github.com/senapati484/teledrive)) and a **Zero-Disk Streaming ZIP64** pipeline built specifically for backing up 100+ GB local folders on low-disk-space Windows machines while keeping **100% of NTFS metadata** (`CreationTime`, `LastWriteTime`, `LastAccessTime` at 100-ns precision, Win32 attributes, empty folders, and `\\?\` paths > 260 chars).
+
+## Screenshots
+
+| Native Windows Workspace (AMOLED + Aurora) | Multi-Category Storage Overview |
+| :---: | :---: |
+| ![StreamVault Drive Workspace](./docs/screenshots/drive-workspace.png) | ![StreamVault Storage Overview](./docs/screenshots/storage-overview.png) |
+
+<p align="center">
+  <img src="./docs/screenshots/appearance-themes.png" alt="StreamVault Appearance — 12 App Icons & 10 Material 3 Themes" width="88%" />
+  <br />
+  <sub><em>Expressive Material 3 Appearance — 12 App Icons, 10 Theme Colors, 4 Color Styles, Light / Dark / AMOLED & Liquid Glass</em></sub>
+</p>
 
 ## Architecture at a Glance
 
@@ -135,3 +153,16 @@ cargo build --release -p streamvault-desktop -p streamvault-cli
 ```
 
 > **Windows GNU toolchain note (without Visual Studio Build Tools):** Run `.\build.ps1` (or `.\build.ps1 -Test`), which automatically locates `llvm-dlltool.exe` + Rust's bundled `ld.lld.exe` and compiles the entire app cleanly with zero MSVC/GCC dependencies.
+
+## Development Note
+
+This project was developed through human–AI collaboration: the author drove the concept, technical approach, feature direction, UX design, and real-world Windows/Telegram validation, while AI assisted with translating and implementing the core Rust algorithms/logic along with automated test suites.
+
+## Credits & Inspiration
+
+StreamVault is an independent codebase written from scratch in pure Rust and React 19 (licensed under [Apache-2.0](./LICENSE)), inspired by and designed to interoperate smoothly with two outstanding open-source Telegram Cloud Drive projects:
+
+- [**Mahmud0808/TeleDrive**](https://github.com/Mahmud0808/TeleDrive) — Inspiration for the Expressive Material 3 Settings & Appearance layout (App Icons, Material 3 color palettes), multi-category `StorageBar` breakdown UX, and compatibility with the `td1:` media caption metadata protocol.
+- [**senapati484/teledrive**](https://github.com/senapati484/teledrive) — Inspiration for the clean Google-Drive-style desktop workspace, multi-vault storage analytics, and compatibility with the `teledrive_index gz:` pinned channel index protocol.
+
+If you enjoy StreamVault, please consider giving a ⭐ to both upstream projects as well!

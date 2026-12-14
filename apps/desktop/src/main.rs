@@ -22,33 +22,35 @@ fn default_data_dir() -> PathBuf {
     PathBuf::from(".streamvault")
 }
 
-/// Generate a crisp 32x32 RGBA rounded Google-Blue icon with a white paper-plane emblem
-/// for the native Windows titlebar and taskbar.
-fn build_app_icon() -> Option<Icon> {
-    const W: usize = 32;
-    const H: usize = 32;
-    let mut rgba = vec![0u8; W * H * 4];
-    let radius = 7.0f32;
+/// Generate a crisp `size x size` RGBA rounded Aurora-Blue icon with a white paper-plane emblem
+/// for the native Windows titlebar (`ICON_SMALL`) and taskbar (`ICON_BIG`).
+fn build_app_icon_sized(size: usize) -> Option<Icon> {
+    let mut rgba = vec![0u8; size * size * 4];
+    let s = size as f32;
+    let scale = s / 32.0;
+    let radius = 7.0 * scale;
+    let half = s * 0.5;
+    let box_half = 15.0 * scale;
 
-    for y in 0..H {
-        for x in 0..W {
+    for y in 0..size {
+        for x in 0..size {
             let fx = x as f32 + 0.5;
             let fy = y as f32 + 0.5;
 
-            // Signed distance to rounded rect [1..31, 1..31]
-            let cx = (fx - 16.0).abs() - (15.0 - radius);
-            let cy = (fy - 16.0).abs() - (15.0 - radius);
+            let cx = (fx - half).abs() - (box_half - radius);
+            let cy = (fy - half).abs() - (box_half - radius);
             let outside = (cx.max(0.0).powi(2) + cy.max(0.0).powi(2)).sqrt()
                 + cx.max(cy).min(0.0)
                 - radius;
 
             if outside <= 0.5 {
                 let alpha = ((0.5 - outside).clamp(0.0, 1.0) * 255.0) as u8;
-                let idx = (y * W + x) * 4;
+                let idx = (y * size + x) * 4;
+                let nx = fx / scale;
+                let ny = fy / scale;
 
-                // Clean white triangle plane inside blue rounded square
-                let in_plane = is_in_triangle(fx, fy, (24.0, 9.0), (7.5, 16.0), (19.5, 22.5))
-                    && !is_in_triangle(fx, fy, (22.0, 11.2), (12.0, 17.5), (14.2, 19.6));
+                let in_plane = is_in_triangle(nx, ny, (24.0, 9.0), (7.5, 16.0), (19.5, 22.5))
+                    && !is_in_triangle(nx, ny, (22.0, 11.2), (12.0, 17.5), (14.2, 19.6));
 
                 if in_plane {
                     rgba[idx] = 255;
@@ -56,17 +58,18 @@ fn build_app_icon() -> Option<Icon> {
                     rgba[idx + 2] = 255;
                     rgba[idx + 3] = alpha;
                 } else {
-                    // Google Drive Blue #0B57D0
-                    rgba[idx] = 0x0B;
-                    rgba[idx + 1] = 0x57;
-                    rgba[idx + 2] = 0xD0;
+                    // Subtle Aurora-Blue gradient (#1D4ED8 -> #0EA5E9)
+                    let t = ((fx + fy) / (2.0 * s)).clamp(0.0, 1.0);
+                    rgba[idx] = (0x1D as f32 + (0x0E as f32 - 0x1D as f32) * t) as u8;
+                    rgba[idx + 1] = (0x4E as f32 + (0xA5 as f32 - 0x4E as f32) * t) as u8;
+                    rgba[idx + 2] = (0xD8 as f32 + (0xE9 as f32 - 0xD8 as f32) * t) as u8;
                     rgba[idx + 3] = alpha;
                 }
             }
         }
     }
 
-    Icon::from_rgba(rgba, W as u32, H as u32).ok()
+    Icon::from_rgba(rgba, size as u32, size as u32).ok()
 }
 
 fn is_in_triangle(
@@ -157,8 +160,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_title("StreamVault")
         .with_inner_size(LogicalSize::new(1340.0, 860.0))
         .with_min_inner_size(LogicalSize::new(920.0, 600.0));
-    if let Some(icon) = build_app_icon() {
+    if let Some(icon) = build_app_icon_sized(32) {
         builder = builder.with_window_icon(Some(icon));
+    }
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        if let Some(big_icon) = build_app_icon_sized(64) {
+            builder = builder.with_taskbar_icon(Some(big_icon));
+        }
     }
     let window = builder.build(&event_loop)?;
 
