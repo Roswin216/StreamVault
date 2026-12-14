@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to publish release for (e.g. v0.2.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Determine release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build React 19 frontend
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Rust test suite
+        run: cargo test --workspace --locked
+
+      - name: Build StreamVault.exe & streamvault-cli.exe (Release)
+        run: cargo build --release --locked -p streamvault-desktop -p streamvault-cli
+
+      - name: Package Windows x64 ZIP & SHA-256 checksums
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $stage = "dist\StreamVault-$tag-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Copy-Item "target\release\StreamVault.exe" "$stage\StreamVault.exe"
+          Copy-Item "target\release\streamvault-cli.exe" "$stage\streamvault-cli.exe"
+          Copy-Item "README.md" "$stage\README.md"
+          Copy-Item "LICENSE" "$stage\LICENSE"
+
+          $wv2 = Get-ChildItem "target\release\build\webview2-com-sys" -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
+            Where-Object { $_.DirectoryName -match '\\x64$' } | Select-Object -First 1
+          if ($wv2) {
+            Copy-Item $wv2.FullName "$stage\WebView2Loader.dll"
+          }
+
+          $zipPath = "dist\StreamVault-$tag-windows-x64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+
+          $files = @(
+            "dist\StreamVault-$tag-windows-x64.zip",
+            "target\release\StreamVault.exe",
+            "target\release\streamvault-cli.exe"
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $f
+            "$h  $name"
+          }
+          $lines | Out-File -Encoding ascii "dist\SHA256SUMS.txt"
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $raw = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+          $pattern = "(?ms)^## \[" + [regex]::Escape($tag) + "\].*?(?=^## \[|\z)"
+          $m = [regex]::Match($raw, $pattern)
+          if ($m.Success) {
+            $notes = $m.Value.Trim()
+          } else {
+            $notes = "Release $tag of StreamVault. See [CHANGELOG.md](./CHANGELOG.md) for details."
+          }
+          $notes + "`n`n### Downloads`n- **StreamVault-$tag-windows-x64.zip**: Portable Windows x64 package containing ``StreamVault.exe`` (native desktop GUI) and ``streamvault-cli.exe`` (CLI).`n- **SHA256SUMS.txt**: SHA-256 verification checksums." | Out-File -Encoding utf8 "dist\RELEASE_NOTES.md"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "StreamVault ${{ steps.meta.outputs.tag }}"
+          body_path: dist/RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          files: |
+            dist/StreamVault-${{ steps.meta.outputs.tag }}-windows-x64.zip
+            dist/SHA256SUMS.txt
