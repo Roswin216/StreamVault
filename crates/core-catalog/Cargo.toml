@@ -1,0 +1,16 @@
+[package]
+name = "core-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "StreamVault virtual drive catalog, Vietnamese-aware full-text search, multi-vault store, and resumable upload checkpoints"
+
+[dependencies]
+core-archive = { path = "../core-archive" }
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
