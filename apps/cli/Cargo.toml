@@ -1,0 +1,23 @@
+[package]
+name = "streamvault-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "StreamVault unified desktop UI & CLI for zero-disk streaming ZIP64 Telegram backup, virtual drive, and NTFS-preserving extraction"
+
+[[bin]]
+name = "streamvault-cli"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+core-archive = { path = "../../crates/core-archive" }
+core-catalog = { path = "../../crates/core-catalog" }
+core-telegram = { path = "../../crates/core-telegram" }
+serde_json.workspace = true
+sha2.workspace = true
+streamvault-server = { path = "../server" }
+tokio.workspace = true
+uuid.workspace = true
