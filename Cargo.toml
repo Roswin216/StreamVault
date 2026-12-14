@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-archive",
+    "crates/core-catalog",
+    "crates/core-telegram",
+    "apps/server",
+    "apps/desktop",
+    "apps/cli",
+]
+
+[workspace.package]
+version = "0.2.1"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/streamvault/streamvault"
+authors = ["StreamVault Contributors"]
+
+[workspace.dependencies]
+# Archive & Crypto (100% pure Rust)
+aes-gcm = "0.10"
+crc32fast = "1"
+flate2 = "1"
+getrandom = "0.2"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+
+# Telegram MTProto (100% pure Rust, sqlite-storage disabled!)
+grammers-client = { version = "0.12", default-features = false, features = ["fs"] }
+grammers-mtsender = "0.12"
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+grammers-tl-types = { version = "0.12", features = ["tl-mtproto"] }
+md5 = "0.8"
+
+# Async, Web Server & Serialization
+axum = { version = "0.8", features = ["multipart"] }
+base64 = "0.22"
+futures-util = "0.3"
+mime_guess = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "signal"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+# CLI
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+
+# Keep debug artifacts small on low-disk-space machines while preserving backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
