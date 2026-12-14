@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, .amoled, .amoled *));
+
+@theme inline {
+  --font-sans: 'Google Sans', 'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+}
+
+/* Google Drive Material 3 Light (senapati484/teledrive + Mahmud0808/TeleDrive) */
+:root {
+  --background: #f8fafd;
+  --foreground: #1f1f1f;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #0b57d0;
+  --primary-foreground: #ffffff;
+  --secondary: #e9eef6;
+  --secondary-foreground: #041e49;
+  --muted: #f0f4f9;
+  --muted-foreground: #444746;
+  --accent: #c2e7ff;
+  --accent-foreground: #001d35;
+  --destructive: #b3261e;
+  --border: #e0e3e7;
+  --hover: #e8edf5;
+  --selected: #c2e7ff;
+}
+
+/* Google Drive Material 3 Dark */
+.dark {
+  --background: #1b1b1b;
+  --foreground: #e3e3e3;
+  --surface: #131314;
+  --card: #1e1f20;
+  --popover: #252628;
+  --primary: #a8c7fa;
+  --primary-foreground: #003258;
+  --secondary: #282a2c;
+  --secondary-foreground: #e3e3e3;
+  --muted: #1e1f20;
+  --muted-foreground: #9aa0a6;
+  --accent: #004a77;
+  --accent-foreground: #c2e7ff;
+  --destructive: #f2b8b5;
+  --border: rgba(255, 255, 255, 0.1);
+  --hover: #2a2b2e;
+  --selected: rgba(0, 74, 119, 0.55);
+}
+
+/* AMOLED Pure Black (signature of both senapati484/teledrive & Mahmud0808/TeleDrive) */
+.amoled {
+  --background: #000000;
+  --foreground: #e3e3e3;
+  --surface: #0a0a0a;
+  --card: #111214;
+  --popover: #16171a;
+  --primary: #a8c7fa;
+  --primary-foreground: #003258;
+  --secondary: #141517;
+  --secondary-foreground: #c4c7c5;
+  --muted: #111214;
+  --muted-foreground: #8e918f;
+  --accent: #004a77;
+  --accent-foreground: #c2e7ff;
+  --destructive: #f2b8b5;
+  --border: rgba(255, 255, 255, 0.09);
+  --hover: #181a1d;
+  --selected: rgba(0, 74, 119, 0.5);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    font-family: var(--font-sans);
+    background: var(--background);
+    color: var(--foreground);
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #bdc1c6;
+}
+.dark ::-webkit-scrollbar-thumb,
+.amoled ::-webkit-scrollbar-thumb {
+  background: #2b2d30;
+}
+.dark ::-webkit-scrollbar-thumb:hover,
+.amoled ::-webkit-scrollbar-thumb:hover {
+  background: #3c3f44;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* Liquid Glass subtle frosted navigation & bars (Mahmud0808/TeleDrive Appearance option) */
+.liquid-glass .sv-glass-bar {
+  background: color-mix(in srgb, var(--background) 72%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+.liquid-glass .sv-glass-surface {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+/* Compact density option */
+.compact-layout .sv-list-row {
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+}

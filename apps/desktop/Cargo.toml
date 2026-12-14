@@ -1,0 +1,18 @@
+[package]
+name = "streamvault-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "StreamVault native Windows desktop client powered by Win32 tao + WebView2 wry and embedded pure-Rust MTProto & ZIP64 engine"
+
+[[bin]]
+name = "StreamVault"
+path = "src/main.rs"
+
+[dependencies]
+streamvault-server = { path = "../server" }
+tao = "0.38"
+tokio.workspace = true
+wry = "0.58"

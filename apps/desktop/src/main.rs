@@ -1,0 +1,185 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoop};
+use tao::window::{Icon, WindowBuilder};
+use wry::{WebContext, WebViewBuilder};
+
+fn default_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join("StreamVault");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".streamvault");
+    }
+    PathBuf::from(".streamvault")
+}
+
+/// Generate a crisp 32x32 RGBA rounded Google-Blue icon with a white paper-plane emblem
+/// for the native Windows titlebar and taskbar.
+fn build_app_icon() -> Option<Icon> {
+    const W: usize = 32;
+    const H: usize = 32;
+    let mut rgba = vec![0u8; W * H * 4];
+    let radius = 7.0f32;
+
+    for y in 0..H {
+        for x in 0..W {
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+
+            // Signed distance to rounded rect [1..31, 1..31]
+            let cx = (fx - 16.0).abs() - (15.0 - radius);
+            let cy = (fy - 16.0).abs() - (15.0 - radius);
+            let outside = (cx.max(0.0).powi(2) + cy.max(0.0).powi(2)).sqrt()
+                + cx.max(cy).min(0.0)
+                - radius;
+
+            if outside <= 0.5 {
+                let alpha = ((0.5 - outside).clamp(0.0, 1.0) * 255.0) as u8;
+                let idx = (y * W + x) * 4;
+
+                // Clean white triangle plane inside blue rounded square
+                let in_plane = is_in_triangle(fx, fy, (24.0, 9.0), (7.5, 16.0), (19.5, 22.5))
+                    && !is_in_triangle(fx, fy, (22.0, 11.2), (12.0, 17.5), (14.2, 19.6));
+
+                if in_plane {
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 255;
+                    rgba[idx + 2] = 255;
+                    rgba[idx + 3] = alpha;
+                } else {
+                    // Google Drive Blue #0B57D0
+                    rgba[idx] = 0x0B;
+                    rgba[idx + 1] = 0x57;
+                    rgba[idx + 2] = 0xD0;
+                    rgba[idx + 3] = alpha;
+                }
+            }
+        }
+    }
+
+    Icon::from_rgba(rgba, W as u32, H as u32).ok()
+}
+
+fn is_in_triangle(
+    px: f32,
+    py: f32,
+    (ax, ay): (f32, f32),
+    (bx, by): (f32, f32),
+    (cx, cy): (f32, f32),
+) -> bool {
+    let d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+    let d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+    let d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+    let has_neg = (d1 < 0.0) || (d2 < 0.0) || (d3 < 0.0);
+    let has_pos = (d1 > 0.0) || (d2 > 0.0) || (d3 > 0.0);
+    !(has_neg && has_pos)
+}
+
+/// Enable Windows 11 / Windows 10 dark titlebar via DwmSetWindowAttribute.
+#[cfg(windows)]
+fn apply_windows_dark_titlebar(window: &tao::window::Window) {
+    use std::ffi::c_void;
+    use tao::platform::windows::WindowExtWindows;
+
+    #[link(name = "dwmapi", kind = "raw-dylib")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    let hwnd = window.hwnd();
+    let dark: i32 = 1;
+    // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win11 & Win10 20H1+), fallback 19 (older Win10)
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            20,
+            (&dark as *const i32).cast::<c_void>(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = default_data_dir();
+    let webview_data_dir = data_dir.join("webview2");
+    std::fs::create_dir_all(&webview_data_dir)?;
+
+    // Boot embedded Axum backend + MTProto + Catalog on a dedicated Tokio thread (ephemeral local port).
+    let (addr_tx, addr_rx) = mpsc::channel::<Result<String, String>>();
+    let server_data_dir = data_dir.clone();
+    thread::Builder::new()
+        .name("streamvault-backend".into())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    let _ = addr_tx.send(Err(e.to_string()));
+                    return;
+                }
+            };
+            rt.block_on(async move {
+                match streamvault_server::bind_server(server_data_dir, "127.0.0.1", 0).await {
+                    Ok((addr, handle)) => {
+                        let _ = addr_tx.send(Ok(format!("http://{addr}")));
+                        let _ = handle.await;
+                    }
+                    Err(e) => {
+                        let _ = addr_tx.send(Err(e.to_string()));
+                    }
+                }
+            });
+        })?;
+
+    let url = addr_rx
+        .recv()
+        .map_err(|_| "StreamVault backend thread exited early")??;
+
+    // Create native Win32 window + embedded WebView2
+    let event_loop = EventLoop::new();
+    let mut builder = WindowBuilder::new()
+        .with_title("StreamVault")
+        .with_inner_size(LogicalSize::new(1340.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(920.0, 600.0));
+    if let Some(icon) = build_app_icon() {
+        builder = builder.with_window_icon(Some(icon));
+    }
+    let window = builder.build(&event_loop)?;
+
+    #[cfg(windows)]
+    apply_windows_dark_titlebar(&window);
+
+    let mut web_context = WebContext::new(Some(webview_data_dir));
+    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_url(&url)
+        .with_devtools(cfg!(debug_assertions))
+        .with_background_color((0x13, 0x13, 0x14, 0xFF))
+        .build(&window)?;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            *control_flow = ControlFlow::Exit;
+        }
+    });
+}
