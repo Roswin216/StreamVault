@@ -28,7 +28,7 @@ sha2 = "0.10"
 
 # Telegram MTProto (100% pure Rust, sqlite-storage disabled!)
 grammers-client = { version = "0.12", default-features = false, features = ["fs"] }
-grammers-mtsender = "0.12"
+grammers-mtsender = { version = "0.12", features = ["proxy"] }
 grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
 grammers-tl-types = { version = "0.12", features = ["tl-mtproto"] }
 md5 = "0.8"
@@ -54,6 +54,19 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 # Keep debug artifacts small on low-disk-space machines while preserving backtraces.
 [profile.dev]
 debug = "line-tables-only"
+
+# Optimize pure-Rust crypto primitives even in debug builds so 600k PBKDF2 tests run in <1s.
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.aes-gcm]
+opt-level = 3
 
 [profile.release]
 opt-level = 3

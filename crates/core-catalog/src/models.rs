@@ -258,4 +258,8 @@ pub struct CatalogSnapshot {
     pub updated_at: i64,
     pub vaults: Vec<Vault>,
     pub nodes: Vec<DriveNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purged_node_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purged_msg_ids: Vec<i32>,
 }

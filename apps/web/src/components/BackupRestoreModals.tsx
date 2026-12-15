@@ -1,10 +1,29 @@
 import { useEffect, useState } from 'react'
-import { FolderOpen, Loader2, Lock, X } from 'lucide-react'
+import { Copy, FolderOpen, KeyRound, Loader2, Lock, ShieldCheck, X } from 'lucide-react'
 import { api } from '../api'
 import type { Lang } from '../i18n'
 import { dict, fmtBytes } from '../i18n'
 import type { DriveNode, JobInfo, Vault } from '../types'
 import { FolderBrowserModal } from './FolderBrowserModal'
+
+function generateStrongPassphrase(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*'
+  const bytes = new Uint8Array(24)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')
+}
+
+function passphraseStrength(pass: string): { score: number; labelVi: string; labelEn: string; cls: string } {
+  if (!pass) return { score: 0, labelVi: '', labelEn: '', cls: '' }
+  let s = 0
+  if (pass.length >= 8) s++
+  if (pass.length >= 14) s++
+  if (/[A-Z]/.test(pass) && /[a-z]/.test(pass)) s++
+  if (/[0-9]/.test(pass) && /[^A-Za-z0-9]/.test(pass)) s++
+  if (s <= 1) return { score: s, labelVi: 'Yếu (nên ≥ 12 ký tự)', labelEn: 'Weak', cls: 'text-destructive' }
+  if (s === 2) return { score: s, labelVi: 'Trung bình', labelEn: 'Medium', cls: 'text-amber-500' }
+  return { score: s, labelVi: 'Mạnh (Zero-Knowledge AES-256-GCM)', labelEn: 'Strong', cls: 'text-emerald-500' }
+}
 
 interface BackupProps {
   open: boolean
@@ -14,12 +33,13 @@ interface BackupProps {
   currentParentId: string | null
   defaultSegmentMb?: number
   defaultCodec?: 'auto' | 'store' | 'deflate'
+  defaultDeflateLevel?: number
   defaultResume?: boolean
   onStarted: (job: JobInfo) => void
   onClose: () => void
 }
 
-const SEGMENT_PRESETS = [16, 64, 128, 256, 512, 1900]
+const SEGMENT_PRESETS = [16, 32, 64, 128, 256, 512, 1024]
 
 export function BackupModal({
   open,
@@ -29,17 +49,22 @@ export function BackupModal({
   currentParentId,
   defaultSegmentMb = 256,
   defaultCodec = 'auto',
+  defaultDeflateLevel = 3,
   defaultResume = true,
   onStarted,
   onClose,
 }: BackupProps) {
   const t = dict[lang]
+  const isVi = lang === 'vi'
   const [sourcePath, setSourcePath] = useState('')
   const [archiveName, setArchiveName] = useState('')
   const [vaultId, setVaultId] = useState(activeVaultId)
   const [segmentMb, setSegmentMb] = useState(defaultSegmentMb)
   const [codec, setCodec] = useState<'auto' | 'store' | 'deflate'>(defaultCodec)
   const [passphrase, setPassphrase] = useState('')
+  const [confirmPass, setConfirmPass] = useState('')
+  const [showPass, setShowPass] = useState(false)
+  const [copiedKey, setCopiedKey] = useState(false)
   const [resume, setResume] = useState(defaultResume)
   const [browseOpen, setBrowseOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -51,10 +76,13 @@ export function BackupModal({
       setSegmentMb(defaultSegmentMb)
       setCodec(defaultCodec)
       setResume(defaultResume)
+      setCopiedKey(false)
     }
   }, [open, activeVaultId, defaultSegmentMb, defaultCodec, defaultResume])
 
   if (!open) return null
+
+  const strength = passphraseStrength(passphrase)
 
   const handleSelectFolder = (p: string) => {
     setSourcePath(p)
@@ -66,7 +94,16 @@ export function BackupModal({
   const submit = async () => {
     setError(null)
     if (!sourcePath.trim()) {
-      setError('Vui lòng chọn thư mục nguồn')
+      setError(isVi ? 'Vui lòng chọn thư mục nguồn' : 'Please select a source folder')
+      return
+    }
+    const cleanPass = passphrase.trim()
+    if (cleanPass && cleanPass !== confirmPass.trim()) {
+      setError(
+        isVi
+          ? 'Mật khẩu mã hóa đầu cuối xác nhận chưa khớp!'
+          : 'Confirmation E2EE passphrase does not match!'
+      )
       return
     }
     const name =
@@ -83,8 +120,8 @@ export function BackupModal({
         archive_name: name,
         segment_mb: segmentMb,
         codec,
-        level: 4,
-        encryption_passphrase: passphrase.trim() || undefined,
+        level: defaultDeflateLevel,
+        encryption_passphrase: cleanPass || undefined,
         resume,
       })
       onStarted(job)
@@ -179,7 +216,7 @@ export function BackupModal({
                   {t.peakRam}: ~{fmtBytes(segmentMb * 2 * 1024 * 1024)}
                 </span>
               </div>
-              <div className="grid grid-cols-6 gap-1.5">
+              <div className="grid grid-cols-7 gap-1.5">
                 {SEGMENT_PRESETS.map((mb) => (
                   <button
                     key={mb}
@@ -191,7 +228,7 @@ export function BackupModal({
                         : 'bg-card text-muted-foreground hover:bg-hover hover:text-foreground'
                     }`}
                   >
-                    {mb >= 1024 ? `${(mb / 1024).toFixed(1)}G` : `${mb}M`}
+                    {mb >= 1024 ? `${(mb / 1024).toFixed(0)}G` : `${mb}M`}
                   </button>
                 ))}
               </div>
@@ -212,18 +249,71 @@ export function BackupModal({
               </select>
             </div>
 
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <Lock className="h-3.5 w-3.5" />
-                {t.e2eeLabel}
-              </label>
-              <input
-                type="password"
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-                placeholder={t.e2eePlaceholder}
-                className="w-full rounded-xl border border-border bg-card px-3.5 py-2 text-xs focus:border-primary focus:outline-none"
-              />
+            <div className="space-y-2 rounded-2xl border border-border bg-muted/40 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <Lock className="h-3.5 w-3.5 text-primary" />
+                  {t.e2eeLabel}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const k = generateStrongPassphrase()
+                      setPassphrase(k)
+                      setConfirmPass(k)
+                      setShowPass(true)
+                      setCopiedKey(false)
+                    }}
+                    className="flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-hover"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    {isVi ? 'Tạo khóa mạnh' : 'Generate key'}
+                  </button>
+                  {passphrase && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(passphrase)
+                        setCopiedKey(true)
+                      }}
+                      className="flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
+                    >
+                      <Copy className="h-3 w-3" />
+                      {copiedKey ? (isVi ? 'Đã chép' : 'Copied') : isVi ? 'Chép' : 'Copy'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  value={passphrase}
+                  onChange={(e) => setPassphrase(e.target.value)}
+                  placeholder={t.e2eePlaceholder}
+                  className="w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none"
+                />
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  value={confirmPass}
+                  onChange={(e) => setConfirmPass(e.target.value)}
+                  placeholder={isVi ? 'Nhập lại mật khẩu xác nhận' : 'Confirm passphrase'}
+                  className="w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                  {isVi
+                    ? 'AES-256-GCM (600k PBKDF2) · Ẩn tên thư mục & dữ liệu khỏi Telegram'
+                    : 'AES-256-GCM (600k PBKDF2) · Blinds filenames & data from Telegram'}
+                </span>
+                {passphrase && (
+                  <span className={`font-medium ${strength.cls}`}>
+                    {isVi ? strength.labelVi : strength.labelEn}
+                  </span>
+                )}
+              </div>
             </div>
 
             <label className="flex cursor-pointer items-center gap-2.5 text-xs text-muted-foreground">

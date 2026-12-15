@@ -25,8 +25,8 @@ pub const VERSION_ZIP64: u16 = 45;
 /// (leaves margin for worst-case Deflate expansion so zip32 fields never overflow).
 pub const ZIP64_DD_THRESHOLD: u64 = 0xFFFF_0000;
 
-/// Streaming read buffer size per file (reused across all entries).
-const IO_BUF_SIZE: usize = 64 * 1024;
+/// Streaming read buffer size per file (512 KiB reused across all entries for high throughput).
+const IO_BUF_SIZE: usize = 512 * 1024;
 
 #[cfg(windows)]
 const VERSION_MADE_BY_HOST: u16 = 0; // MS-DOS / Windows compatible (matches 7-Zip on Windows)

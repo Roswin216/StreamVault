@@ -50,8 +50,13 @@ pub struct AppSettings {
 
     // --- Advanced ---
     pub upload_workers: usize,
+    pub download_workers: usize,
     pub max_retries: usize,
     pub proxy_url: Option<String>,
+    pub dns_mode: String,
+    pub custom_dns: Option<String>,
+    pub vpn_mode: String,
+    pub vpn_endpoint: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -70,7 +75,7 @@ impl Default for AppSettings {
             default_upload_mode: "direct".into(),
             default_segment_mb: 256,
             default_codec: "auto".into(),
-            default_deflate_level: 4,
+            default_deflate_level: 3,
             auto_resume_checkpoints: true,
             default_encrypt_backups: false,
 
@@ -89,9 +94,14 @@ impl Default for AppSettings {
             app_lock_enabled: false,
             app_lock_pin_hash: None,
 
-            upload_workers: 4,
+            upload_workers: 6,
+            download_workers: 6,
             max_retries: 6,
             proxy_url: None,
+            dns_mode: "system".into(),
+            custom_dns: None,
+            vpn_mode: "system".into(),
+            vpn_endpoint: None,
         }
     }
 }
@@ -132,8 +142,13 @@ pub struct SettingsPatch {
     pub new_pin: Option<String>,
 
     pub upload_workers: Option<usize>,
+    pub download_workers: Option<usize>,
     pub max_retries: Option<usize>,
     pub proxy_url: Option<String>,
+    pub dns_mode: Option<String>,
+    pub custom_dns: Option<String>,
+    pub vpn_mode: Option<String>,
+    pub vpn_endpoint: Option<String>,
 }
 
 #[derive(Clone)]
@@ -260,7 +275,10 @@ impl SettingsStore {
                 }
             }
             if let Some(v) = patch.upload_workers {
-                s.upload_workers = v.clamp(1, 8);
+                s.upload_workers = v.clamp(1, 16);
+            }
+            if let Some(v) = patch.download_workers {
+                s.download_workers = v.clamp(1, 16);
             }
             if let Some(v) = patch.max_retries {
                 s.max_retries = v.clamp(1, 12);
@@ -268,6 +286,28 @@ impl SettingsStore {
             if let Some(v) = patch.proxy_url {
                 let trimmed = v.trim().to_string();
                 s.proxy_url = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+            }
+            if let Some(v) = patch.dns_mode {
+                s.dns_mode = v;
+            }
+            if let Some(v) = patch.custom_dns {
+                let trimmed = v.trim().to_string();
+                s.custom_dns = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+            }
+            if let Some(v) = patch.vpn_mode {
+                s.vpn_mode = v;
+            }
+            if let Some(v) = patch.vpn_endpoint {
+                let trimmed = v.trim().to_string();
+                s.vpn_endpoint = if trimmed.is_empty() {
                     None
                 } else {
                     Some(trimmed)

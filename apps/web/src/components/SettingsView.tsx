@@ -111,10 +111,33 @@ export function SettingsView({
   const [busy, setBusy] = useState(false)
   const [pinDraft, setPinDraft] = useState('')
   const [proxyDraft, setProxyDraft] = useState(settings.proxy_url ?? '')
+  const [customDnsDraft, setCustomDnsDraft] = useState(settings.custom_dns ?? '')
+  const [vpnEndpointDraft, setVpnEndpointDraft] = useState(settings.vpn_endpoint ?? '')
+  const [customRamDraft, setCustomRamDraft] = useState(String(settings.default_segment_mb))
+  const [netTesting, setNetTesting] = useState(false)
+  const [netTestResult, setNetTestResult] = useState<{
+    ok: boolean
+    target: string
+    latency_ms: number
+    dns_ok?: boolean | null
+    message: string
+  } | null>(null)
+
+  useEffect(() => {
+    setCustomRamDraft(String(settings.default_segment_mb))
+  }, [settings.default_segment_mb])
 
   useEffect(() => {
     setProxyDraft(settings.proxy_url ?? '')
   }, [settings.proxy_url])
+
+  useEffect(() => {
+    setCustomDnsDraft(settings.custom_dns ?? '')
+  }, [settings.custom_dns])
+
+  useEffect(() => {
+    setVpnEndpointDraft(settings.vpn_endpoint ?? '')
+  }, [settings.vpn_endpoint])
 
   useEffect(() => {
     if (section === 'storage') {
@@ -706,15 +729,16 @@ export function SettingsView({
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
             <div>
               <div className="text-[14px] font-medium text-foreground">
-                {isVi ? 'Kích thước mảnh RAM mặc định (ZIP64)' : 'Default ZIP64 RAM segment size'}
+                {isVi ? 'RAM đệm nén (Ping-Pong ZIP64)' : 'ZIP64 Ping-Pong RAM buffer'}
               </div>
               <div className="text-xs text-muted-foreground">
-                {settings.default_segment_mb} MiB (RAM cố định ~{settings.default_segment_mb * 2}{' '}
-                MiB)
+                {isVi
+                  ? `Mảnh ${settings.default_segment_mb} MiB · RAM dùng cố định ~${settings.default_segment_mb * 2} MiB (máy 4–8GB chọn 32–64M, 16GB+ chọn 256–512M)`
+                  : `Segment ${settings.default_segment_mb} MiB · Fixed RAM ~${settings.default_segment_mb * 2} MiB`}
               </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {[64, 128, 256, 512, 1900].map((mb) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[16, 32, 64, 128, 256, 512, 1024].map((mb) => (
                 <button
                   key={mb}
                   type="button"
@@ -725,10 +749,57 @@ export function SettingsView({
                       : 'bg-secondary text-muted-foreground'
                   }`}
                 >
-                  {mb >= 1024 ? `${(mb / 1024).toFixed(1)}G` : `${mb}M`}
+                  {mb >= 1024 ? `${(mb / 1024).toFixed(0)}G` : `${mb}M`}
                 </button>
               ))}
+              <div className="flex items-center gap-1 pl-1">
+                <input
+                  type="number"
+                  min={8}
+                  max={1900}
+                  value={customRamDraft}
+                  onChange={(e) => setCustomRamDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = Math.min(1900, Math.max(8, Number(customRamDraft) || 256))
+                    setCustomRamDraft(String(v))
+                    if (v !== settings.default_segment_mb) patch({ default_segment_mb: v })
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const v = Math.min(1900, Math.max(8, Number(customRamDraft) || 256))
+                      setCustomRamDraft(String(v))
+                      patch({ default_segment_mb: v })
+                    }
+                  }}
+                  title={isVi ? 'Nhập MiB tùy chỉnh (8 - 1900)' : 'Custom MiB (8 - 1900)'}
+                  className="w-16 rounded-full border border-border bg-surface px-2.5 py-1 text-center font-mono text-xs focus:border-primary focus:outline-none"
+                />
+                <span className="text-[11px] text-muted-foreground">MiB</span>
+              </div>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <div>
+              <div className="text-[14px] font-medium text-foreground">
+                {isVi ? 'Mức độ & tốc độ nén Deflate' : 'Deflate compression speed'}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {isVi
+                  ? 'Level 1 nhanh nhất cho CPU yếu; Level 3 cân bằng tốc độ & dung lượng'
+                  : 'Level 1 is fastest; Level 3 balances speed and compression ratio'}
+              </div>
+            </div>
+            <select
+              value={settings.default_deflate_level}
+              onChange={(e) => patch({ default_deflate_level: Number(e.target.value) })}
+              className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs focus:border-primary focus:outline-none"
+            >
+              <option value={1}>{isVi ? 'Siêu nhanh (Level 1)' : 'Fastest (Level 1)'}</option>
+              <option value={3}>{isVi ? 'Nhanh & cân bằng (Level 3)' : 'Fast balanced (Level 3)'}</option>
+              <option value={6}>{isVi ? 'Nén sâu (Level 6)' : 'Higher ratio (Level 6)'}</option>
+              <option value={9}>{isVi ? 'Nén tối đa (Level 9 - chậm)' : 'Maximum (Level 9 - slow)'}</option>
+            </select>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
@@ -1128,9 +1199,29 @@ export function SettingsView({
               <input
                 type="range"
                 min={1}
-                max={8}
+                max={16}
                 value={settings.upload_workers}
                 onChange={(e) => patch({ upload_workers: Number(e.target.value) })}
+                className="w-36 accent-[var(--primary)]"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 px-5 py-4">
+              <div>
+                <div className="text-[14px] font-medium text-foreground">
+                  {isVi ? 'Số luồng tải xuống song song' : 'Parallel download workers'}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {settings.download_workers ?? 6}{' '}
+                  {isVi ? 'luồng tải đồng thời' : 'concurrent download workers'}
+                </div>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={16}
+                value={settings.download_workers ?? 6}
+                onChange={(e) => patch({ download_workers: Number(e.target.value) })}
                 className="w-36 accent-[var(--primary)]"
               />
             </div>
@@ -1156,26 +1247,206 @@ export function SettingsView({
               </select>
             </div>
 
-            <div className="space-y-2 px-5 py-4">
-              <div className="text-[14px] font-medium text-foreground">SOCKS5 Proxy (Optional)</div>
+            <div className="space-y-2.5 px-5 py-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[14px] font-medium text-foreground">
+                    {isVi ? 'Proxy MTProto (SOCKS5)' : 'MTProto Proxy (SOCKS5)'}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {isVi
+                      ? 'Kết nối Telegram thực qua SOCKS5 (Clash, v2rayN, Shadowsocks, WARP, Tor...)'
+                      : 'Routes real MTProto traffic over SOCKS5 (Clash, v2rayN, Tor, WARP...)'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={netTesting}
+                  onClick={async () => {
+                    setNetTesting(true)
+                    try {
+                      const res = await api.testNetwork({
+                        proxy_url: proxyDraft.trim() || undefined,
+                        dns_mode: settings.dns_mode ?? 'system',
+                        custom_dns: customDnsDraft.trim() || undefined,
+                        vpn_mode: settings.vpn_mode ?? 'system',
+                        vpn_endpoint: vpnEndpointDraft.trim() || undefined,
+                      })
+                      setNetTestResult(res)
+                    } catch (e) {
+                      setNetTestResult({
+                        ok: false,
+                        target: 'Network',
+                        latency_ms: 0,
+                        message: e instanceof Error ? e.message : String(e),
+                      })
+                    } finally {
+                      setNetTesting(false)
+                    }
+                  }}
+                  className="rounded-full border border-border px-3.5 py-1.5 text-xs font-medium hover:bg-hover disabled:opacity-50"
+                >
+                  {netTesting
+                    ? isVi
+                      ? 'Đang đo...'
+                      : 'Testing...'
+                    : isVi
+                      ? 'Kiểm tra kết nối'
+                      : 'Test connection'}
+                </button>
+              </div>
               <div className="flex gap-2">
                 <input
                   value={proxyDraft}
                   onChange={(e) => setProxyDraft(e.target.value)}
-                  placeholder="socks5://127.0.0.1:1080"
+                  placeholder="socks5://127.0.0.1:1080 hoặc socks5://user:pass@host:port"
                   className="flex-1 rounded-xl border border-border bg-surface px-3.5 py-2 font-mono text-xs focus:border-primary focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
                     patch({ proxy_url: proxyDraft.trim() })
-                    onNotify(isVi ? 'Đã lưu cấu hình proxy' : 'Proxy setting saved')
+                    onNotify(
+                      isVi
+                        ? 'Đã lưu & áp dụng proxy mới cho Telegram'
+                        : 'Saved & applied Telegram proxy'
+                    )
                   }}
                   className="rounded-full border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
                 >
                   {isVi ? 'Lưu' : 'Save'}
                 </button>
               </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: 'Clash (:7890)', val: 'socks5://127.0.0.1:7890' },
+                  { label: 'v2rayN (:10808)', val: 'socks5://127.0.0.1:10808' },
+                  { label: 'Tor (:9050)', val: 'socks5://127.0.0.1:9050' },
+                  { label: isVi ? 'Tắt Proxy' : 'Clear', val: '' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setProxyDraft(preset.val)
+                      patch({ proxy_url: preset.val })
+                    }}
+                    className="rounded-full bg-secondary px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              {netTestResult && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs ${
+                    netTestResult.ok
+                      ? 'bg-emerald-500/10 text-emerald-500'
+                      : 'bg-destructive/10 text-destructive'
+                  }`}
+                >
+                  <span className="font-medium">{netTestResult.target}:</span>{' '}
+                  {netTestResult.message}
+                  {netTestResult.dns_ok !== undefined && netTestResult.dns_ok !== null && (
+                    <span className="ml-2 font-mono">
+                      · DNS: {netTestResult.dns_ok ? 'OK' : 'FAIL'}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 px-5 py-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[14px] font-medium text-foreground">DNS</div>
+                  <div className="text-xs text-muted-foreground">
+                    {isVi ? 'Chọn máy chủ phân giải tên miền' : 'Domain name resolver'}
+                  </div>
+                </div>
+                <select
+                  value={settings.dns_mode ?? 'system'}
+                  onChange={(e) =>
+                    patch({
+                      dns_mode: e.target.value as
+                        | 'system'
+                        | 'cloudflare'
+                        | 'google'
+                        | 'quad9'
+                        | 'custom',
+                    })
+                  }
+                  className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs focus:border-primary focus:outline-none"
+                >
+                  <option value="system">{isVi ? 'Mặc định hệ thống' : 'System default'}</option>
+                  <option value="cloudflare">Cloudflare (1.1.1.1)</option>
+                  <option value="google">Google (8.8.8.8)</option>
+                  <option value="quad9">Quad9 (9.9.9.9)</option>
+                  <option value="custom">{isVi ? 'Tùy chỉnh' : 'Custom'}</option>
+                </select>
+              </div>
+              {(settings.dns_mode ?? 'system') === 'custom' && (
+                <div className="flex gap-2 pt-1">
+                  <input
+                    value={customDnsDraft}
+                    onChange={(e) => setCustomDnsDraft(e.target.value)}
+                    placeholder="1.1.1.1 hoặc https://dns.google/dns-query"
+                    className="flex-1 rounded-xl border border-border bg-surface px-3.5 py-2 font-mono text-xs focus:border-primary focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      patch({ custom_dns: customDnsDraft.trim() })
+                      onNotify(isVi ? 'Đã lưu DNS tùy chỉnh' : 'Custom DNS saved')
+                    }}
+                    className="rounded-full border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
+                  >
+                    {isVi ? 'Lưu' : 'Save'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 px-5 py-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[14px] font-medium text-foreground">VPN / Tunnel</div>
+                  <div className="text-xs text-muted-foreground">
+                    {isVi ? 'Định tuyến lưu lượng qua VPN' : 'Route traffic through VPN'}
+                  </div>
+                </div>
+                <select
+                  value={settings.vpn_mode ?? 'system'}
+                  onChange={(e) =>
+                    patch({ vpn_mode: e.target.value as 'none' | 'system' | 'custom' })
+                  }
+                  className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs focus:border-primary focus:outline-none"
+                >
+                  <option value="system">{isVi ? 'Theo VPN hệ thống' : 'System VPN'}</option>
+                  <option value="none">{isVi ? 'Không dùng' : 'None'}</option>
+                  <option value="custom">{isVi ? 'Tùy chỉnh endpoint' : 'Custom endpoint'}</option>
+                </select>
+              </div>
+              {(settings.vpn_mode ?? 'system') === 'custom' && (
+                <div className="flex gap-2 pt-1">
+                  <input
+                    value={vpnEndpointDraft}
+                    onChange={(e) => setVpnEndpointDraft(e.target.value)}
+                    placeholder="wg0 / 10.0.0.1:51820 hoặc socks5://..."
+                    className="flex-1 rounded-xl border border-border bg-surface px-3.5 py-2 font-mono text-xs focus:border-primary focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      patch({ vpn_endpoint: vpnEndpointDraft.trim() })
+                      onNotify(isVi ? 'Đã lưu cấu hình VPN' : 'VPN setting saved')
+                    }}
+                    className="rounded-full border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
+                  >
+                    {isVi ? 'Lưu' : 'Save'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -175,12 +175,89 @@ pub fn mask_api_hash(hash: &str) -> String {
     format!("{start}••••••••{end}")
 }
 
+/// Network transport preferences applied to Telegram MTProto connections.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelegramNetworkConfig {
+    pub proxy_url: Option<String>,
+    pub dns_mode: String,
+    pub custom_dns: Option<String>,
+    pub vpn_mode: String,
+    pub vpn_endpoint: Option<String>,
+}
+
+impl TelegramNetworkConfig {
+    /// Normalize effective SOCKS5 proxy URL accepted by `grammers-mtsender`.
+    pub fn effective_socks5_proxy(&self) -> Option<String> {
+        let candidate = self
+            .proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if self.vpn_mode == "custom" {
+                    self.vpn_endpoint
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| s.starts_with("socks5://") || s.starts_with("socks5h://"))
+                } else {
+                    None
+                }
+            })?;
+        if let Some(rest) = candidate.strip_prefix("socks5h://") {
+            Some(format!("socks5://{rest}"))
+        } else if candidate.starts_with("socks5://") {
+            Some(candidate.to_string())
+        } else {
+            None
+        }
+    }
+
+    /// Resolve active DNS server address (`ip:53`) if a non-system DNS is configured.
+    pub fn dns_server_addr(&self) -> Option<String> {
+        match self.dns_mode.as_str() {
+            "cloudflare" => Some("1.1.1.1:53".into()),
+            "google" => Some("8.8.8.8:53".into()),
+            "quad9" => Some("9.9.9.9:53".into()),
+            "custom" => self
+                .custom_dns
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    let clean = s
+                        .trim_start_matches("https://")
+                        .trim_start_matches("http://")
+                        .split('/')
+                        .next()
+                        .unwrap_or(s);
+                    if clean.contains(':') {
+                        clean.to_string()
+                    } else {
+                        format!("{clean}:53")
+                    }
+                }),
+            _ => None,
+        }
+    }
+}
+
+/// Live result of testing Proxy / DNS / Telegram DC connectivity.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkTestResult {
+    pub ok: bool,
+    pub target: String,
+    pub latency_ms: u64,
+    pub dns_ok: Option<bool>,
+    pub message: String,
+}
+
 /// High-level async Telegram MTProto controller shared by both the CLI and Web/Desktop server.
 #[derive(Clone)]
 pub struct TelegramService {
     data_dir: PathBuf,
     conn: Arc<Mutex<Option<ActiveConnection>>>,
     pending_auth: Arc<Mutex<PendingAuth>>,
+    network: Arc<std::sync::RwLock<TelegramNetworkConfig>>,
 }
 
 impl TelegramService {
@@ -189,6 +266,126 @@ impl TelegramService {
             data_dir: data_dir.as_ref().to_path_buf(),
             conn: Arc::new(Mutex::new(None)),
             pending_auth: Arc::new(Mutex::new(PendingAuth::None)),
+            network: Arc::new(std::sync::RwLock::new(TelegramNetworkConfig::default())),
+        }
+    }
+
+    /// Set initial network configuration synchronously at startup (before any connection exists).
+    pub fn init_network_config(&self, cfg: TelegramNetworkConfig) {
+        let mut guard = self.network.write().expect("network lock");
+        *guard = cfg;
+    }
+
+    /// Update network proxy / DNS / VPN settings; reconnects active MTProto session if proxy changed.
+    pub async fn set_network_config(&self, cfg: TelegramNetworkConfig) {
+        let proxy_changed = {
+            let mut guard = self.network.write().expect("network lock");
+            let old_proxy = guard.effective_socks5_proxy();
+            let new_proxy = cfg.effective_socks5_proxy();
+            *guard = cfg;
+            old_proxy != new_proxy
+        };
+        if proxy_changed {
+            self.disconnect_active(false).await;
+        }
+    }
+
+    pub fn get_network_config(&self) -> TelegramNetworkConfig {
+        self.network.read().expect("network lock").clone()
+    }
+
+    /// Probe TCP reachability of the configured Proxy/VPN endpoint (or Telegram DC5) and optional DNS.
+    pub async fn test_network(&self, cfg: &TelegramNetworkConfig) -> NetworkTestResult {
+        use std::time::{Duration, Instant};
+
+        // Optional DNS check
+        let dns_ok = if let Some(dns_addr) = cfg.dns_server_addr() {
+            let ok = tokio::time::timeout(
+                Duration::from_secs(3),
+                tokio::net::TcpStream::connect(&dns_addr),
+            )
+            .await
+            .map(|r| r.is_ok())
+            .unwrap_or(false);
+            Some(ok)
+        } else {
+            None
+        };
+
+        // Check proxy URL or direct Telegram DC5 (Singapore: 91.108.56.130:443)
+        let (target, label) = if let Some(raw_proxy) = cfg
+            .proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if cfg.vpn_mode == "custom" {
+                    cfg.vpn_endpoint
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            }) {
+            let stripped = raw_proxy
+                .trim_start_matches("socks5h://")
+                .trim_start_matches("socks5://")
+                .trim_start_matches("http://")
+                .trim_start_matches("https://");
+            let host_port = stripped
+                .rsplit('@')
+                .next()
+                .unwrap_or(stripped)
+                .split('/')
+                .next()
+                .unwrap_or(stripped)
+                .to_string();
+            (host_port, format!("Proxy ({raw_proxy})"))
+        } else {
+            ("91.108.56.130:443".to_string(), "Telegram DC5 (91.108.56.130:443)".to_string())
+        };
+
+        let started = Instant::now();
+        match tokio::time::timeout(
+            Duration::from_secs(4),
+            tokio::net::TcpStream::connect(&target),
+        )
+        .await
+        {
+            Ok(Ok(_)) => {
+                let ms = started.elapsed().as_millis() as u64;
+                let warn_note = if let Some(raw) = cfg.proxy_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !raw.starts_with("socks5://") && !raw.starts_with("socks5h://") {
+                        " (Lưu ý: MTProto chỉ hỗ trợ socks5:// — vui lòng dùng cổng SOCKS5 của proxy/VPN)"
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                };
+                NetworkTestResult {
+                    ok: true,
+                    target: label,
+                    latency_ms: ms,
+                    dns_ok,
+                    message: format!("Kết nối thành công ({ms} ms){warn_note}"),
+                }
+            }
+            Ok(Err(e)) => NetworkTestResult {
+                ok: false,
+                target: label,
+                latency_ms: started.elapsed().as_millis() as u64,
+                dns_ok,
+                message: format!("Không thể kết nối: {e}"),
+            },
+            Err(_) => NetworkTestResult {
+                ok: false,
+                target: label,
+                latency_ms: started.elapsed().as_millis() as u64,
+                dns_ok,
+                message: "Quá thời gian kết nối (timeout 4s)".into(),
+            },
         }
     }
 
@@ -300,12 +497,18 @@ impl TelegramService {
         }
 
         let session = Arc::new(JsonFileSession::open(self.session_path())?);
+        let proxy_url = self
+            .network
+            .read()
+            .expect("network lock")
+            .effective_socks5_proxy();
         let params = ConnectionParams {
             device_model: "StreamVault Desktop".into(),
             system_version: "Windows".into(),
             app_version: env!("CARGO_PKG_VERSION").into(),
             system_lang_code: "en".into(),
             lang_code: "en".into(),
+            proxy_url,
             ..ConnectionParams::default()
         };
         let SenderPool { runner, handle, .. } =
@@ -1038,16 +1241,26 @@ impl TelegramService {
         Ok((msg.id(), sha))
     }
 
-    pub async fn delete_messages(&self, vault: &Vault, msg_ids: &[i32]) -> Result<()> {
+    pub async fn delete_messages(
+        &self,
+        catalog: &CatalogStore,
+        vault: &Vault,
+        msg_ids: &[i32],
+    ) -> Result<usize> {
         if msg_ids.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let (client, _, _) = self.ensure_connected().await?;
-        let peer = self.resolve_vault_peer(vault).await?;
+        let peer = self.resolve_and_heal_vault_peer(catalog, vault).await?;
+        let mut deleted = 0usize;
         for chunk in msg_ids.chunks(100) {
-            let _ = client.delete_messages(peer, chunk).await;
+            client
+                .delete_messages(peer, chunk)
+                .await
+                .map_err(|e| TelegramError::Rpc(format!("delete_messages: {e}")))?;
+            deleted += chunk.len();
         }
-        Ok(())
+        Ok(deleted)
     }
 
     // ---------- Cross-App TeleDrive Interop (Mahmud0808 + senapati484 + StreamVault) ----------
@@ -1128,8 +1341,16 @@ impl TelegramService {
                 continue;
             }
 
-            // Skip internal StreamVault segment/manifest messages (imported via catalog snapshot)
-            if text.starts_with("[StreamVault]") || text.starts_with("[StreamVault Manifest]") {
+            // Skip internal StreamVault segment/manifest/E2EE messages (imported via catalog snapshot)
+            if text.starts_with("[StreamVault]")
+                || text.starts_with("[StreamVault Manifest]")
+                || text.starts_with("[SV-E2EE-V1]")
+            {
+                continue;
+            }
+
+            // Never re-import messages explicitly purged permanently by the user
+            if catalog.is_msg_purged(mid) {
                 continue;
             }
 
@@ -1226,7 +1447,13 @@ impl TelegramService {
                 if is_senapati_folder_mime(&f.mime) || f.message_id <= 0 {
                     continue;
                 }
-                if known_msg_ids.contains(&f.message_id) {
+                if known_msg_ids.contains(&f.message_id) || catalog.is_msg_purged(f.message_id) {
+                    continue;
+                }
+                if f.segments
+                    .as_ref()
+                    .is_some_and(|segs| segs.iter().any(|s| catalog.is_msg_purged(s.message_id)))
+                {
                     continue;
                 }
                 let rel_folder = normalize_mahmud_folder_path(&f.folder_path);
@@ -1302,7 +1529,10 @@ impl TelegramService {
         for (_file_id, mut parts) in mahmud_parts {
             parts.sort_by_key(|(m, _, _)| m.part_index);
             let first = &parts[0].0;
-            if parts.iter().any(|(_, mid, _)| known_msg_ids.contains(mid)) {
+            if parts
+                .iter()
+                .any(|(_, mid, _)| known_msg_ids.contains(mid) || catalog.is_msg_purged(*mid))
+            {
                 continue;
             }
             let parent_id = if first.folder_path.is_empty() {

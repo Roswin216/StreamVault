@@ -1,5 +1,5 @@
 use core_archive::codec::{CodecPolicy, SmartCodec};
-use core_archive::crypto::SegmentCrypto;
+use core_archive::crypto::{encrypt_svef_stream, SegmentCrypto};
 use core_archive::extract::{extract_zip64_reader, SegmentedReader};
 use core_archive::manifest::to_hex_lower;
 use core_archive::pingpong::DiskSegmentSink;
@@ -7,8 +7,8 @@ use core_archive::{pack_directory_to_sink, PackOptions, PackProgress};
 use core_catalog::models::{DriveNode, NodeKind, RemoteSegment, UploadCheckpoint, VaultKind};
 use core_catalog::{unix_now, CatalogStore};
 use core_telegram::transfer::{
-    restore_zip64_from_telegram, upload_file_streaming_to_telegram, SegmentUploadEvent,
-    TelegramSegmentSink, TelegramSinkConfig, SAFE_FREE_FILE_SEGMENT,
+    restore_zip64_from_telegram_with_workers, upload_file_streaming_to_telegram,
+    SegmentUploadEvent, TelegramSegmentSink, TelegramSinkConfig, SAFE_FREE_FILE_SEGMENT,
 };
 use core_telegram::TelegramService;
 use serde::{Deserialize, Serialize};
@@ -121,6 +121,8 @@ pub struct StartDirectUploadRequest {
     pub interop_mahmud: bool,
     #[serde(default = "default_true")]
     pub interop_senapati: bool,
+    #[serde(default)]
+    pub encryption_passphrase: Option<String>,
 }
 
 fn default_seg_mb() -> usize {
@@ -593,6 +595,13 @@ impl JobManager {
                     j.phase = format!("Đang tải ({}/{}) {}", idx + 1, total_files, file_name);
                 });
 
+                let e2ee_pass = req
+                    .encryption_passphrase
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let is_encrypted = e2ee_pass.is_some();
+
                 let upload_res: std::result::Result<(Vec<RemoteSegment>, String, u64), String> =
                     if let Some((ref client, peer)) = tg_target {
                         let mgr = manager.clone();
@@ -610,7 +619,8 @@ impl JobManager {
                             &mime,
                             workers,
                             SAFE_FREE_FILE_SEGMENT,
-                            req.interop_mahmud,
+                            req.interop_mahmud && !is_encrypted,
+                            e2ee_pass,
                             created_ts,
                             modified_ts,
                             Some(Arc::clone(&cancel)),
@@ -647,40 +657,65 @@ impl JobManager {
                         .await
                         .map_err(|e| e.to_string())
                     } else {
-                        // Local Vault: stream-copy file without full RAM buffering
+                        // Local Vault: stream-copy (or SVEF01-encrypt) without full RAM buffering
                         let local_root = vault
                             .local_dir
                             .as_deref()
                             .map(PathBuf::from)
                             .unwrap_or_else(|| catalog.data_dir().join("local_vault"));
                         let files_dir = local_root.join("files");
-                        let dest = files_dir.join(format!("{node_id}_{file_name}"));
+                        let dest_name = if is_encrypted {
+                            format!("{node_id}.enc")
+                        } else {
+                            format!("{node_id}_{file_name}")
+                        };
+                        let dest = files_dir.join(dest_name);
                         let src_clone = local_path.clone();
                         let fname_clone = file_name.clone();
                         let cancel_copy = Arc::clone(&cancel);
+                        let pass_owned = e2ee_pass.map(ToString::to_string);
 
                         tokio::task::spawn_blocking(move || {
                             fs::create_dir_all(&files_dir).map_err(|e| e.to_string())?;
-                            let mut src_f = File::open(&src_clone).map_err(|e| e.to_string())?;
+                            let src_f = File::open(&src_clone).map_err(|e| e.to_string())?;
                             let mut dst_f = File::create(&dest).map_err(|e| e.to_string())?;
-                            let mut hasher = Sha256::new();
-                            let mut buf = vec![0u8; 256 * 1024];
-                            let mut copied = 0u64;
-                            loop {
-                                if cancel_copy.load(Ordering::Relaxed) {
-                                    drop(dst_f);
-                                    let _ = fs::remove_file(&dest);
-                                    return Err("operation cancelled".to_string());
+                            let (sha, copied) = if let Some(pass) = pass_owned {
+                                let written = encrypt_svef_stream(src_f, &mut dst_f, &pass)
+                                    .map_err(|e| e.to_string())?;
+                                drop(dst_f);
+                                // Hash encrypted file on disk
+                                let mut rf = File::open(&dest).map_err(|e| e.to_string())?;
+                                let mut hasher = Sha256::new();
+                                let mut buf = vec![0u8; 256 * 1024];
+                                loop {
+                                    let n = rf.read(&mut buf).map_err(|e| e.to_string())?;
+                                    if n == 0 {
+                                        break;
+                                    }
+                                    hasher.update(&buf[..n]);
                                 }
-                                let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
-                                if n == 0 {
-                                    break;
+                                (to_hex_lower(&hasher.finalize()), written)
+                            } else {
+                                let mut src_f = src_f;
+                                let mut hasher = Sha256::new();
+                                let mut buf = vec![0u8; 512 * 1024];
+                                let mut copied = 0u64;
+                                loop {
+                                    if cancel_copy.load(Ordering::Relaxed) {
+                                        drop(dst_f);
+                                        let _ = fs::remove_file(&dest);
+                                        return Err("operation cancelled".to_string());
+                                    }
+                                    let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
+                                    if n == 0 {
+                                        break;
+                                    }
+                                    hasher.update(&buf[..n]);
+                                    dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                                    copied += n as u64;
                                 }
-                                hasher.update(&buf[..n]);
-                                dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-                                copied += n as u64;
-                            }
-                            let sha = to_hex_lower(&hasher.finalize());
+                                (to_hex_lower(&hasher.finalize()), copied)
+                            };
                             Ok((
                                 vec![RemoteSegment {
                                     index: 1,
@@ -701,18 +736,18 @@ impl JobManager {
                     };
 
                 match upload_res {
-                    Ok((segments, sha, actual_size)) => {
+                    Ok((segments, sha, stored_size)) => {
                         let node = DriveNode {
                             id: node_id.clone(),
                             vault_id: vault.id.clone(),
                             parent_id: target_parent_id,
                             name: file_name,
                             kind: NodeKind::File,
-                            size: actual_size,
-                            stored_size: actual_size,
+                            size: file_size,
+                            stored_size,
                             mime_type: mime,
                             sha256: Some(sha),
-                            encrypted: false,
+                            encrypted: is_encrypted,
                             starred: false,
                             created_at: created_ts,
                             modified_at: modified_ts,
@@ -777,8 +812,12 @@ impl JobManager {
                 }
             }
 
-            // Step 4: Sync Senapati TeleDrive index in the channel if enabled
-            if tg_target.is_some() && req.interop_senapati && files_done > 0 {
+            // Step 4: Sync Senapati TeleDrive index in the channel if enabled (skip if encrypted)
+            let direct_encrypted = req
+                .encryption_passphrase
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+            if tg_target.is_some() && req.interop_senapati && !direct_encrypted && files_done > 0 {
                 manager.update(&job_id_task, |j| {
                     j.stage = "finalizing".into();
                     j.phase = "Đang đồng bộ chỉ mục TeleDrive...".into();
@@ -1197,7 +1236,7 @@ impl JobManager {
                         segment_size,
                         job_key: job_key_blocking,
                         encrypted,
-                        workers: workers.clamp(1, 8),
+                        workers: workers.clamp(1, 16),
                         catalog: Some(catalog_blocking.clone()),
                         cancel: Some(cancel_blocking),
                         cancel_notify: Some(cancel_notify_blocking),
@@ -1498,6 +1537,7 @@ impl JobManager {
         &self,
         catalog: CatalogStore,
         telegram: TelegramService,
+        download_workers: usize,
         req: StartRestoreRequest,
     ) -> std::result::Result<JobInfo, String> {
         let node = catalog.get_node(&req.node_id).map_err(|e| e.to_string())?;
@@ -1596,13 +1636,14 @@ impl JobManager {
                                 Ok(peer) => {
                                     let mgr = manager.clone();
                                     let jid = job_id_task.clone();
-                                    restore_zip64_from_telegram(
+                                    restore_zip64_from_telegram_with_workers(
                                         &client,
                                         peer,
                                         &manifest,
                                         &out_dir,
                                         &staging_dir,
                                         pass.as_deref(),
+                                        download_workers,
                                         Some(cancel),
                                         move |seg_idx, total_segs, got, _seg_total| {
                                             let elapsed = start.elapsed().as_secs_f64().max(0.05);

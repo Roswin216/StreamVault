@@ -47,6 +47,10 @@ struct PersistedCatalog {
     updated_at: i64,
     vaults: Vec<Vault>,
     nodes: Vec<DriveNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    purged_node_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    purged_msg_ids: Vec<i32>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -58,6 +62,8 @@ struct CatalogState {
     vaults: HashMap<String, Vault>,
     nodes: HashMap<String, DriveNode>,
     checkpoints: HashMap<String, UploadCheckpoint>,
+    purged_node_ids: HashSet<String>,
+    purged_msg_ids: HashSet<i32>,
     updated_at: i64,
 }
 
@@ -87,6 +93,8 @@ impl CatalogStore {
                 updated_at: unix_now(),
                 vaults: Vec::new(),
                 nodes: Vec::new(),
+                purged_node_ids: Vec::new(),
+                purged_msg_ids: Vec::new(),
             }
         };
 
@@ -126,12 +134,17 @@ impl CatalogStore {
             needs_initial_save = true;
         }
 
+        let purged_node_ids: HashSet<String> = persisted.purged_node_ids.into_iter().collect();
+        let purged_msg_ids: HashSet<i32> = persisted.purged_msg_ids.into_iter().collect();
+
         let store = Self {
             data_dir,
             state: Arc::new(RwLock::new(CatalogState {
                 vaults,
                 nodes,
                 checkpoints: cp.checkpoints,
+                purged_node_ids,
+                purged_msg_ids,
                 updated_at: persisted.updated_at,
             })),
         };
@@ -152,6 +165,8 @@ impl CatalogStore {
             updated_at: guard.updated_at,
             vaults: guard.vaults.values().cloned().collect(),
             nodes: guard.nodes.values().cloned().collect(),
+            purged_node_ids: guard.purged_node_ids.iter().cloned().collect(),
+            purged_msg_ids: guard.purged_msg_ids.iter().copied().collect(),
         };
         drop(guard);
         atomic_write_json(&self.data_dir.join("catalog.json"), &persisted)
@@ -542,10 +557,12 @@ impl CatalogStore {
 
             let mut msg_ids = Vec::new();
             for id in &to_remove {
+                guard.purged_node_ids.insert(id.clone());
                 if let Some(removed) = guard.nodes.remove(id) {
                     for seg in removed.segments {
                         if let Some(mid) = seg.telegram_msg_id {
                             msg_ids.push(mid);
+                            guard.purged_msg_ids.insert(mid);
                         }
                     }
                 }
@@ -559,6 +576,16 @@ impl CatalogStore {
         }
         self.flush_catalog()?;
         Ok(tg_msg_ids)
+    }
+
+    pub fn is_node_purged(&self, node_id: &str) -> bool {
+        let guard = self.state.read().expect("catalog lock");
+        guard.purged_node_ids.contains(node_id)
+    }
+
+    pub fn is_msg_purged(&self, msg_id: i32) -> bool {
+        let guard = self.state.read().expect("catalog lock");
+        guard.purged_msg_ids.contains(&msg_id)
     }
 
     // ---------- Queries & Views ----------
@@ -1074,16 +1101,37 @@ impl CatalogStore {
             updated_at: guard.updated_at,
             vaults: guard.vaults.values().cloned().collect(),
             nodes: guard.nodes.values().cloned().collect(),
+            purged_node_ids: guard.purged_node_ids.iter().cloned().collect(),
+            purged_msg_ids: guard.purged_msg_ids.iter().copied().collect(),
         };
         Ok(serde_json::to_vec_pretty(&snap)?)
     }
 
-    /// Merge a downloaded remote catalog snapshot (last-write-wins per node `modified_at`).
+    /// Merge a downloaded remote catalog snapshot (last-write-wins per node `modified_at`),
+    /// strictly honoring local and remote deletion tombstones so permanently deleted files
+    /// are never resurrected by stale Telegram snapshots.
     pub fn merge_snapshot_json(&self, bytes: &[u8]) -> Result<(usize, usize)> {
         let snap: CatalogSnapshot = serde_json::from_slice(bytes)?;
         let (mut vaults_merged, mut nodes_merged) = (0usize, 0usize);
         {
             let mut guard = self.state.write().expect("catalog lock");
+            for pid in snap.purged_node_ids {
+                guard.purged_node_ids.insert(pid);
+            }
+            for pmid in snap.purged_msg_ids {
+                guard.purged_msg_ids.insert(pmid);
+            }
+            // Apply any remote tombstones to existing local nodes too
+            let purged_nodes_snapshot = guard.purged_node_ids.clone();
+            let purged_msgs_snapshot = guard.purged_msg_ids.clone();
+            guard.nodes.retain(|id, node| {
+                !purged_nodes_snapshot.contains(id)
+                    && !node
+                        .segments
+                        .iter()
+                        .any(|s| s.telegram_msg_id.is_some_and(|m| purged_msgs_snapshot.contains(&m)))
+            });
+
             for v in snap.vaults {
                 if !guard.vaults.contains_key(&v.id) {
                     guard.vaults.insert(v.id.clone(), v);
@@ -1091,6 +1139,14 @@ impl CatalogStore {
                 }
             }
             for n in snap.nodes {
+                let is_purged = guard.purged_node_ids.contains(&n.id)
+                    || n.segments.iter().any(|s| {
+                        s.telegram_msg_id
+                            .is_some_and(|m| guard.purged_msg_ids.contains(&m))
+                    });
+                if is_purged {
+                    continue;
+                }
                 let replace = match guard.nodes.get(&n.id) {
                     Some(existing) => n.modified_at > existing.modified_at,
                     None => true,
@@ -1272,6 +1328,16 @@ mod tests {
         let store2 = CatalogStore::open(&dir2).unwrap();
         let (_, merged_nodes) = store2.merge_snapshot_json(&snap).unwrap();
         assert_eq!(merged_nodes, 3);
+
+        // Permanently delete the backup -> stale snapshot MUST NOT resurrect it!
+        let purged_ids = store2.delete_node_permanently(&backup.id).unwrap();
+        assert_eq!(purged_ids, vec![999]);
+        assert!(store2.is_node_purged(&backup.id));
+        assert!(store2.is_msg_purged(999));
+
+        let (_, resurrected) = store2.merge_snapshot_json(&snap).unwrap();
+        assert_eq!(resurrected, 0);
+        assert!(store2.get_node(&backup.id).is_err());
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&dir2);

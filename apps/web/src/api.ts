@@ -100,6 +100,20 @@ export const api = {
   getSettings: () => req<AppSettings>('/api/settings'),
   updateSettings: (patch: SettingsPatch) => jsonReq<AppSettings>('/api/settings', 'PATCH', patch),
   verifyPin: (pin: string) => jsonReq<{ ok: boolean }>('/api/settings/verify-pin', 'POST', { pin }),
+  testNetwork: (payload: {
+    proxy_url?: string
+    dns_mode?: string
+    custom_dns?: string
+    vpn_mode?: string
+    vpn_endpoint?: string
+  }) =>
+    jsonReq<{
+      ok: boolean
+      target: string
+      latency_ms: number
+      dns_ok?: boolean | null
+      message: string
+    }>('/api/network/test', 'POST', payload),
   getStorageUsage: () => req<StorageUsageResponse>('/api/storage/usage'),
   clearCache: () => jsonReq<{ ok: boolean; freed_bytes: number }>('/api/storage/clear-cache', 'POST'),
 
@@ -149,8 +163,13 @@ export const api = {
     fd.append('file', file)
     return req<DriveNode>('/api/nodes/upload', { method: 'POST', body: fd })
   },
-  fileStreamUrl: (nodeId: string, download = false) =>
-    `/api/nodes/${nodeId}/stream${download ? '?download=1' : ''}`,
+  fileStreamUrl: (nodeId: string, download = false, passphrase?: string) => {
+    const q = new URLSearchParams()
+    if (download) q.set('download', '1')
+    if (passphrase) q.set('passphrase', passphrase)
+    const qs = q.toString()
+    return `/api/nodes/${nodeId}/stream${qs ? `?${qs}` : ''}`
+  },
 
   // Local FS browser
   browseFs: (path?: string) =>
@@ -175,6 +194,7 @@ export const api = {
     include_root_folder: boolean
     interop_mahmud: boolean
     interop_senapati: boolean
+    encryption_passphrase?: string
   }) => jsonReq<JobInfo>('/api/jobs/upload-direct', 'POST', payload),
   startRestore: (payload: {
     node_id: string

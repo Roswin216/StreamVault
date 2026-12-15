@@ -53,7 +53,7 @@ const PRECOMPRESSED_EXTENSIONS: &[&str] = &[
 #[derive(Debug, Clone, Copy)]
 pub struct SmartCodec {
     pub policy: CodecPolicy,
-    /// Deflate level `1..=9` (default `4`: strong balance of throughput and ratio).
+    /// Deflate level `1..=9` (default `3`: high throughput with strong compression ratio).
     pub deflate_level: u32,
 }
 
@@ -61,7 +61,7 @@ impl Default for SmartCodec {
     fn default() -> Self {
         Self {
             policy: CodecPolicy::Auto,
-            deflate_level: 4,
+            deflate_level: 3,
         }
     }
 }

@@ -4,7 +4,7 @@ pub mod routes;
 pub mod settings;
 
 use core_catalog::CatalogStore;
-use core_telegram::TelegramService;
+use core_telegram::{TelegramNetworkConfig, TelegramService};
 use jobs::JobManager;
 use settings::SettingsStore;
 use std::net::SocketAddr;
@@ -23,9 +23,17 @@ impl AppState {
     pub fn open(data_dir: impl Into<PathBuf>) -> core_catalog::Result<Self> {
         let dir = data_dir.into();
         let catalog = CatalogStore::open(&dir)?;
-        let telegram = TelegramService::new(&dir);
-        let jobs = JobManager::new();
         let settings = SettingsStore::open(&dir);
+        let telegram = TelegramService::new(&dir);
+        let s = settings.get();
+        telegram.init_network_config(TelegramNetworkConfig {
+            proxy_url: s.proxy_url,
+            dns_mode: s.dns_mode,
+            custom_dns: s.custom_dns,
+            vpn_mode: s.vpn_mode,
+            vpn_endpoint: s.vpn_endpoint,
+        });
+        let jobs = JobManager::new();
         Ok(Self {
             catalog,
             telegram,

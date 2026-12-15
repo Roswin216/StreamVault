@@ -11,6 +11,7 @@ description = "100% pure-Rust Telegram MTProto engine (grammers-client 0.12) wit
 base64.workspace = true
 core-archive = { path = "../core-archive" }
 core-catalog = { path = "../core-catalog" }
+critical-section = { version = "1", features = ["std"] }
 flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

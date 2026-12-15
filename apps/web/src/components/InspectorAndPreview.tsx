@@ -89,13 +89,22 @@ export function InspectorDrawer({ node, lang, onClose, onRestore, onPreview }: I
               <Eye className="h-3.5 w-3.5" />
               {t.preview}
             </button>
-            <a
-              href={api.fileStreamUrl(node.id, true)}
+            <button
+              type="button"
+              onClick={() => {
+                if (node.encrypted) {
+                  const p = window.prompt('Nhập mật khẩu E2EE để giải mã và tải tệp:')
+                  if (!p) return
+                  window.location.href = api.fileStreamUrl(node.id, true, p)
+                } else {
+                  window.location.href = api.fileStreamUrl(node.id, true)
+                }
+              }}
               className="flex items-center justify-center gap-1.5 rounded-full border border-border px-3.5 py-2 text-xs font-medium hover:bg-hover"
             >
               <Download className="h-3.5 w-3.5" />
               {t.download}
-            </a>
+            </button>
           </div>
         )}
 
@@ -238,21 +247,35 @@ export function PreviewModal({
   onClose: () => void
 }) {
   const [textPreview, setTextPreview] = useState<string | null>(null)
+  const [passInput, setPassInput] = useState('')
+  const [unlockedPass, setUnlockedPass] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    setTextPreview(null)
+    setPassInput('')
+    setUnlockedPass(undefined)
+  }, [node])
 
   useEffect(() => {
     setTextPreview(null)
     if (!node) return
+    if (node.encrypted && !unlockedPass) return
     const isText =
       node.mime_type.startsWith('text/') ||
       node.mime_type.includes('json') ||
       node.mime_type.includes('xml')
     if (isText) {
-      fetch(api.fileStreamUrl(node.id))
-        .then((r) => r.text())
+      fetch(api.fileStreamUrl(node.id, false, unlockedPass))
+        .then(async (r) => {
+          if (!r.ok) throw new Error(await r.text())
+          return r.text()
+        })
         .then((txt) => setTextPreview(txt.slice(0, 120_000)))
-        .catch(() => setTextPreview('Không thể tải nội dung xem trước'))
+        .catch((err) =>
+          setTextPreview(`Không thể giải mã / tải nội dung: ${err instanceof Error ? err.message : ''}`)
+        )
     }
-  }, [node])
+  }, [node, unlockedPass])
 
   useEffect(() => {
     if (!node) return
@@ -265,7 +288,8 @@ export function PreviewModal({
 
   if (!node) return null
 
-  const url = api.fileStreamUrl(node.id)
+  const locked = node.encrypted && !unlockedPass
+  const url = api.fileStreamUrl(node.id, false, unlockedPass)
   const isImage = node.mime_type.startsWith('image/')
   const isVideo = node.mime_type.startsWith('video/')
   const isAudio = node.mime_type.startsWith('audio/')
@@ -284,18 +308,53 @@ export function PreviewModal({
             <X className="h-5 w-5" />
           </button>
           <span className="truncate text-sm font-medium">{node.name}</span>
+          {node.encrypted && (
+            <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] text-emerald-300">
+              E2EE
+            </span>
+          )}
         </div>
-        <a
-          href={api.fileStreamUrl(node.id, true)}
-          className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-1.5 text-xs font-medium text-white hover:bg-white/25"
-        >
-          <Download className="h-4 w-4" />
-          Tải xuống
-        </a>
+        {!locked && (
+          <a
+            href={api.fileStreamUrl(node.id, true, unlockedPass)}
+            className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-1.5 text-xs font-medium text-white hover:bg-white/25"
+          >
+            <Download className="h-4 w-4" />
+            Tải xuống
+          </a>
+        )}
       </div>
 
       <div className="flex flex-1 items-center justify-center overflow-auto p-6">
-        {isImage ? (
+        {locked ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (passInput.trim()) setUnlockedPass(passInput.trim())
+            }}
+            className="w-full max-w-sm space-y-3 rounded-2xl border border-white/10 bg-[#1e1f20] p-6 text-white"
+          >
+            <div className="text-sm font-medium">Tệp được mã hóa đầu cuối (AES-256-GCM)</div>
+            <p className="text-xs text-[#c4c7c5]">
+              Nhập mật khẩu E2EE để giải mã trực tiếp trên máy trước khi xem hoặc tải xuống.
+            </p>
+            <input
+              type="password"
+              autoFocus
+              value={passInput}
+              onChange={(e) => setPassInput(e.target.value)}
+              placeholder="Nhập mật khẩu E2EE..."
+              className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2 font-mono text-xs text-white focus:border-blue-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!passInput.trim()}
+              className="w-full rounded-full bg-blue-600 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+            >
+              Mở khóa & Xem tệp
+            </button>
+          </form>
+        ) : isImage ? (
           <img src={url} alt={node.name} className="max-h-[82vh] rounded-lg object-contain" />
         ) : isVideo ? (
           <video

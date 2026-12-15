@@ -5,13 +5,15 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
+use core_archive::crypto::{decrypt_svef_bytes, is_svef_encrypted};
 use core_archive::manifest::to_hex_lower;
 use core_catalog::models::{opt_i64_str, DriveNode, NodeKind, RemoteSegment, Vault, VaultKind};
 use core_catalog::search::{matches_all_tokens, tokenize_query};
 use core_catalog::unix_now;
 use core_telegram::error::TelegramError;
 use core_telegram::interop::{encode_mahmud_caption, to_epoch_ms, MahmudFileManifest};
-use core_telegram::transfer::{download_message_bytes, download_message_range};
+use core_telegram::transfer::{download_message_bytes_concurrent, download_message_range};
+use core_telegram::TelegramNetworkConfig;
 use futures_util::Stream;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
@@ -66,6 +68,7 @@ pub fn build_router(state: AppState) -> Router {
         // Settings & Storage Maintenance
         .route("/api/settings", get(get_settings).patch(update_settings))
         .route("/api/settings/verify-pin", post(verify_app_pin))
+        .route("/api/network/test", post(test_network_connection))
         .route("/api/storage/usage", get(get_storage_usage))
         .route("/api/storage/overview", get(get_storage_overview))
         .route("/api/storage/clear-cache", post(clear_local_cache))
@@ -603,10 +606,37 @@ async fn empty_vault_trash(
         .catalog
         .empty_trash(&vault_id)
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut deleted_remote = 0usize;
     if !msg_ids.is_empty() && vault.kind != VaultKind::LocalSegments {
-        let _ = state.telegram.delete_messages(&vault, &msg_ids).await;
+        if let Ok(n) = state
+            .telegram
+            .delete_messages(&state.catalog, &vault, &msg_ids)
+            .await
+        {
+            deleted_remote = n;
+        }
+        sync_remote_after_purge(&state, &vault).await;
     }
-    Ok(Json(json!({ "ok": true, "deleted_messages": msg_ids.len() })))
+    Ok(Json(json!({ "ok": true, "deleted_messages": deleted_remote })))
+}
+
+async fn sync_remote_after_purge(state: &AppState, vault: &Vault) {
+    let interop_senapati = state.settings.get().interop_senapati_index;
+    if let Some(old_snap_id) = vault.pinned_catalog_msg_id {
+        let _ = state
+            .telegram
+            .push_catalog_snapshot_with_interop(&state.catalog, vault, interop_senapati)
+            .await;
+        let _ = state
+            .telegram
+            .delete_messages(&state.catalog, vault, &[old_snap_id])
+            .await;
+    } else if interop_senapati {
+        let _ = state
+            .telegram
+            .push_senapati_interop_index(&state.catalog, vault)
+            .await;
+    }
 }
 
 // ---------- Settings & Storage Maintenance ----------
@@ -623,7 +653,41 @@ async fn update_settings(
         .settings
         .update(patch)
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    state
+        .telegram
+        .set_network_config(TelegramNetworkConfig {
+            proxy_url: updated.proxy_url.clone(),
+            dns_mode: updated.dns_mode.clone(),
+            custom_dns: updated.custom_dns.clone(),
+            vpn_mode: updated.vpn_mode.clone(),
+            vpn_endpoint: updated.vpn_endpoint.clone(),
+        })
+        .await;
     Ok(Json(updated))
+}
+
+#[derive(Deserialize, Default)]
+struct TestNetworkReq {
+    proxy_url: Option<String>,
+    dns_mode: Option<String>,
+    custom_dns: Option<String>,
+    vpn_mode: Option<String>,
+    vpn_endpoint: Option<String>,
+}
+
+async fn test_network_connection(
+    State(state): State<AppState>,
+    Json(req): Json<TestNetworkReq>,
+) -> Json<core_telegram::NetworkTestResult> {
+    let cur = state.settings.get();
+    let cfg = TelegramNetworkConfig {
+        proxy_url: req.proxy_url.or(cur.proxy_url),
+        dns_mode: req.dns_mode.unwrap_or(cur.dns_mode),
+        custom_dns: req.custom_dns.or(cur.custom_dns),
+        vpn_mode: req.vpn_mode.unwrap_or(cur.vpn_mode),
+        vpn_endpoint: req.vpn_endpoint.or(cur.vpn_endpoint),
+    };
+    Json(state.telegram.test_network(&cfg).await)
 }
 
 #[derive(Deserialize)]
@@ -950,10 +1014,15 @@ async fn delete_node(
     let mut deleted_remote = 0usize;
     if q.purge_remote && !msg_ids.is_empty() {
         if let Some(v) = vault {
-            if v.kind != VaultKind::LocalSegments
-                && state.telegram.delete_messages(&v, &msg_ids).await.is_ok()
-            {
-                deleted_remote = msg_ids.len();
+            if v.kind != VaultKind::LocalSegments {
+                if let Ok(n) = state
+                    .telegram
+                    .delete_messages(&state.catalog, &v, &msg_ids)
+                    .await
+                {
+                    deleted_remote = n;
+                }
+                sync_remote_after_purge(&state, &v).await;
             }
         }
     }
@@ -1166,10 +1235,12 @@ async fn upload_file(
 struct StreamQuery {
     #[serde(default)]
     download: Option<u8>,
+    #[serde(default)]
+    passphrase: Option<String>,
 }
 
-/// Zero-copy HTTP file streaming with `Range` (`206 Partial Content`) support for instant
-/// video scrubbing & image preview straight from local vault or Telegram MTProto!
+/// Zero-copy HTTP file streaming with `Range` (`206 Partial Content`) support, concurrent
+/// MTProto download workers, and transparent on-the-fly `SVEF01` E2EE decryption!
 async fn stream_node_file(
     State(state): State<AppState>,
     Path(node_id): Path<String>,
@@ -1189,16 +1260,42 @@ async fn stream_node_file(
         .get_vault(&node.vault_id)
         .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
 
+    let settings = state.settings.get();
+    let dl_workers = settings.download_workers.clamp(1, 16);
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| parse_single_range(s, seg.size));
+        .and_then(|s| parse_single_range(s, if node.encrypted { node.size } else { seg.size }));
 
     let (bytes, status, content_range) = if let Some(local_p) = seg.local_path.as_deref() {
         let mut f = File::open(local_p)
             .map_err(|e| (StatusCode::NOT_FOUND, format!("local file missing: {e}")))?;
         let total = f.metadata().map(|m| m.len()).unwrap_or(seg.size);
-        if let Some((start, end)) = range {
+        if node.encrypted {
+            let mut raw = Vec::new();
+            f.read_to_end(&mut raw)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            let pass = q
+                .passphrase
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| (StatusCode::UNAUTHORIZED, "E2EE_PASSPHRASE_REQUIRED".into()))?;
+            let plain = decrypt_svef_bytes(&raw, pass)
+                .map_err(|e| (StatusCode::FORBIDDEN, e.to_string()))?;
+            if let Some((start, end)) = range {
+                let ptotal = plain.len() as u64;
+                let s = (start as usize).min(plain.len());
+                let e = ((end + 1) as usize).min(plain.len());
+                (
+                    plain[s..e].to_vec(),
+                    StatusCode::PARTIAL_CONTENT,
+                    Some(format!("bytes {s}-{}/{ptotal}", e.saturating_sub(1))),
+                )
+            } else {
+                (plain, StatusCode::OK, None)
+            }
+        } else if let Some((start, end)) = range {
             let len = (end.min(total.saturating_sub(1)) - start + 1) as usize;
             let mut buf = vec![0u8; len];
             f.seek(SeekFrom::Start(start))
@@ -1231,8 +1328,36 @@ async fn stream_node_file(
             .await
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
-        let chunk_cap = (state.settings.get().stream_chunk_mb.clamp(1, 16) as u64) * 1024 * 1024;
-        if let Some((start, end)) = range {
+        let chunk_cap = (settings.stream_chunk_mb.clamp(1, 16) as u64) * 1024 * 1024;
+        if node.encrypted {
+            let pass = q
+                .passphrase
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| (StatusCode::UNAUTHORIZED, "E2EE_PASSPHRASE_REQUIRED".into()))?;
+            let raw = download_message_bytes_concurrent(&client, peer, msg_id, dl_workers)
+                .await
+                .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+            let plain = if is_svef_encrypted(&raw) {
+                decrypt_svef_bytes(&raw, pass)
+                    .map_err(|e| (StatusCode::FORBIDDEN, e.to_string()))?
+            } else {
+                raw
+            };
+            if let Some((start, end)) = range {
+                let ptotal = plain.len() as u64;
+                let s = (start as usize).min(plain.len());
+                let e = ((end + 1) as usize).min(plain.len());
+                (
+                    plain[s..e].to_vec(),
+                    StatusCode::PARTIAL_CONTENT,
+                    Some(format!("bytes {s}-{}/{ptotal}", e.saturating_sub(1))),
+                )
+            } else {
+                (plain, StatusCode::OK, None)
+            }
+        } else if let Some((start, end)) = range {
             let capped_end = end.min(start + chunk_cap - 1);
             let (buf, total) = download_message_range(&client, peer, msg_id, start, capped_end)
                 .await
@@ -1244,11 +1369,11 @@ async fn stream_node_file(
                 Some(format!("bytes {start}-{actual_end}/{total}")),
             )
         } else if node.segments.len() > 1 {
-            // Reassemble multi-part direct file (>2 GB split) seamlessly on download
+            // Reassemble multi-part direct file (>2 GB split) seamlessly with concurrent workers
             let mut full = Vec::new();
             for s in &node.segments {
                 if let Some(mid) = s.telegram_msg_id {
-                    let part = download_message_bytes(&client, peer, mid)
+                    let part = download_message_bytes_concurrent(&client, peer, mid, dl_workers)
                         .await
                         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
                     full.extend_from_slice(&part);
@@ -1256,7 +1381,7 @@ async fn stream_node_file(
             }
             (full, StatusCode::OK, None)
         } else {
-            let buf = download_message_bytes(&client, peer, msg_id)
+            let buf = download_message_bytes_concurrent(&client, peer, msg_id, dl_workers)
                 .await
                 .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
             (buf, StatusCode::OK, None)
@@ -1357,9 +1482,15 @@ async fn start_restore_job(
     State(state): State<AppState>,
     Json(req): Json<StartRestoreRequest>,
 ) -> ApiResult<Json<crate::jobs::JobInfo>> {
+    let cfg = state.settings.get();
     let info = state
         .jobs
-        .start_restore(state.catalog.clone(), state.telegram.clone(), req)
+        .start_restore(
+            state.catalog.clone(),
+            state.telegram.clone(),
+            cfg.download_workers,
+            req,
+        )
         .await
         .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(info))

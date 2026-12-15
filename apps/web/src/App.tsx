@@ -1999,7 +1999,13 @@ export default function App() {
           onOpen={openNode}
           onRestoreNtfs={setRestoreNode}
           onDownload={(n) => {
-            window.location.href = api.fileStreamUrl(n.id, true)
+            if (n.encrypted) {
+              const p = window.prompt('Nhập mật khẩu E2EE để giải mã và tải tệp:')
+              if (!p) return
+              window.location.href = api.fileStreamUrl(n.id, true, p)
+            } else {
+              window.location.href = api.fileStreamUrl(n.id, true)
+            }
           }}
           onRename={(n) => void handleRename(n)}
           onToggleStar={(n) => void handleToggleStar(n)}
@@ -2075,6 +2081,7 @@ export default function App() {
         currentParentId={currentParentId}
         defaultSegmentMb={settings.default_segment_mb}
         defaultCodec={settings.default_codec}
+        defaultDeflateLevel={settings.default_deflate_level}
         defaultResume={settings.auto_resume_checkpoints}
         onStarted={(job) => {
           setDrawerDismissed(false)

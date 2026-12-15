@@ -370,8 +370,13 @@ export interface AppSettings {
   app_lock_enabled: boolean
 
   upload_workers: number
+  download_workers?: number
   max_retries: number
   proxy_url?: string | null
+  dns_mode?: 'system' | 'cloudflare' | 'google' | 'quad9' | 'custom'
+  custom_dns?: string | null
+  vpn_mode?: 'none' | 'system' | 'custom'
+  vpn_endpoint?: string | null
 }
 
 export type SettingsPatch = Partial<AppSettings> & { new_pin?: string }

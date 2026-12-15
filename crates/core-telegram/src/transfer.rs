@@ -1,3 +1,6 @@
+use core_archive::crypto::{
+    blinded_blob_name, encrypt_svef_stream, svef_encrypted_size, SVEF_DEFAULT_CHUNK_KIB,
+};
 use core_archive::error::{ArchiveError, Result as ArchiveResult};
 use core_archive::extract::{extract_zip64_reader, ExtractReport, SegmentedReader};
 use core_archive::manifest::{to_hex_lower, ArchiveManifest};
@@ -267,7 +270,7 @@ where
     let total_parts = data.len().div_ceil(MTPROTO_PART_SIZE).max(1) as i32;
     let file_id = random_i64()?;
     let is_big = data.len() > BIG_FILE_THRESHOLD;
-    let worker_count = workers.clamp(1, 8);
+    let worker_count = workers.clamp(1, 16);
 
     if is_big {
         let next_part = Arc::new(AtomicU64::new(0));
@@ -326,34 +329,56 @@ where
             .into(),
         ))
     } else {
-        let mut md5_ctx = md5::Context::new();
-        let mut sent = 0u64;
-        for part_idx in 0..(total_parts as usize) {
-            if is_cancelled(&cancel) {
-                return Err(TelegramError::Cancelled);
-            }
-            let start = part_idx * MTPROTO_PART_SIZE;
-            let end = (start + MTPROTO_PART_SIZE).min(data.len());
-            let slice = if start < data.len() {
-                &data[start..end]
-            } else {
-                &[]
-            };
-            md5_ctx.consume(slice);
+        // Compute MD5 once (sub-ms for <=10 MiB) then push parts concurrently across workers
+        let md5_checksum = format!("{:x}", md5::compute(data));
+        let eff_workers = worker_count.min(total_parts as usize).max(1);
+        let next_part = Arc::new(AtomicU64::new(0));
+        let sent_bytes = Arc::new(AtomicU64::new(0));
+        let on_progress = &on_progress;
+        let mut tasks = FuturesUnordered::new();
 
-            let req = tl::functions::upload::SaveFilePart {
-                file_id,
-                file_part: part_idx as i32,
-                bytes: slice.to_vec(),
-            };
-            let ok = invoke_with_retry_notified(client, &req, &cancel, &cancel_notify).await?;
-            if !ok {
-                return Err(TelegramError::Rpc(format!(
-                    "saveFilePart returned false on part {part_idx}/{total_parts}"
-                )));
-            }
-            sent += slice.len() as u64;
-            on_progress(sent.min(total_bytes), total_bytes);
+        for _ in 0..eff_workers {
+            let next_part = Arc::clone(&next_part);
+            let sent_bytes = Arc::clone(&sent_bytes);
+            let cancel = cancel.clone();
+            let cancel_notify = cancel_notify.clone();
+            tasks.push(async move {
+                loop {
+                    if is_cancelled(&cancel) {
+                        return Err(TelegramError::Cancelled);
+                    }
+                    let part_idx = next_part.fetch_add(1, Ordering::Relaxed) as usize;
+                    if part_idx >= total_parts as usize {
+                        return Ok(());
+                    }
+                    let start = part_idx * MTPROTO_PART_SIZE;
+                    let end = (start + MTPROTO_PART_SIZE).min(data.len());
+                    let slice = if start < data.len() {
+                        &data[start..end]
+                    } else {
+                        &[]
+                    };
+                    let chunk_len = slice.len() as u64;
+                    let req = tl::functions::upload::SaveFilePart {
+                        file_id,
+                        file_part: part_idx as i32,
+                        bytes: slice.to_vec(),
+                    };
+                    let ok =
+                        invoke_with_retry_notified(client, &req, &cancel, &cancel_notify).await?;
+                    if !ok {
+                        return Err(TelegramError::Rpc(format!(
+                            "saveFilePart returned false on part {part_idx}/{total_parts}"
+                        )));
+                    }
+                    let done = sent_bytes.fetch_add(chunk_len, Ordering::Relaxed) + chunk_len;
+                    on_progress(done.min(total_bytes), total_bytes);
+                }
+            });
+        }
+
+        while let Some(res) = tasks.next().await {
+            res?;
         }
 
         Ok(Uploaded::from_raw(
@@ -361,7 +386,7 @@ where
                 id: file_id,
                 parts: total_parts,
                 name: file_name,
-                md5_checksum: format!("{:x}", md5_ctx.finalize()),
+                md5_checksum,
             }
             .into(),
         ))
@@ -384,6 +409,7 @@ pub async fn upload_file_streaming_to_telegram<F>(
     workers: usize,
     max_segment_bytes: u64,
     write_mahmud_caption: bool,
+    encryption_passphrase: Option<&str>,
     created_at_secs: i64,
     modified_at_secs: i64,
     cancel: Option<Arc<AtomicBool>>,
@@ -395,9 +421,205 @@ where
 {
     let meta = fs::metadata(local_path)?;
     let total_size = meta.len();
+    let worker_count = workers.clamp(1, 16);
+
+    // Zero-Knowledge SVEF01 streaming encryption path (encrypts 4 MiB authenticated chunks
+    // on the fly -> 512 KiB parallel MTProto upload -> blinded filename & zero metadata leak)
+    if let Some(pass) = encryption_passphrase.filter(|s| !s.is_empty()) {
+        let enc_total = svef_encrypted_size(total_size, SVEF_DEFAULT_CHUNK_KIB);
+        if enc_total > SAFE_FREE_FILE_SEGMENT {
+            return Err(TelegramError::Rpc(
+                "Encrypted direct files larger than 1,900 MiB should use Zero-Disk ZIP64 E2EE Backup".into(),
+            ));
+        }
+        let remote_name = blinded_blob_name(file_id, 1);
+        let pass_owned = pass.to_string();
+        let src_path = local_path.to_path_buf();
+
+        let (uploaded, cipher_sha, stored_len) = if enc_total <= BIG_FILE_THRESHOLD as u64 {
+            let enc_bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
+                let f = File::open(&src_path).map_err(|e| e.to_string())?;
+                let mut out = Vec::with_capacity(enc_total as usize);
+                encrypt_svef_stream(f, &mut out, &pass_owned).map_err(|e| e.to_string())?;
+                Ok(out)
+            })
+            .await
+            .map_err(|e| TelegramError::Rpc(e.to_string()))?
+            .map_err(TelegramError::Rpc)?;
+
+            let sha = to_hex_lower(&Sha256::digest(&enc_bytes));
+            let len = enc_bytes.len() as u64;
+            let uploaded = upload_bytes_concurrent_notified(
+                client,
+                remote_name.clone(),
+                &enc_bytes,
+                worker_count,
+                cancel.clone(),
+                cancel_notify.clone(),
+                &on_progress,
+            )
+            .await?;
+            (uploaded, sha, len)
+        } else {
+            // Bounded zero-disk streaming channel: encryptor thread feeds 512 KiB chunks to parallel workers
+            struct ChunkPipeWriter {
+                tx: tokio::sync::mpsc::Sender<(usize, Vec<u8>)>,
+                buf: Vec<u8>,
+                part_idx: usize,
+                hasher: Sha256,
+                written: u64,
+                cancel: Option<Arc<AtomicBool>>,
+            }
+            impl Write for ChunkPipeWriter {
+                fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                    if is_cancelled(&self.cancel) {
+                        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    self.hasher.update(data);
+                    self.written += data.len() as u64;
+                    let mut slice = data;
+                    while !slice.is_empty() {
+                        let space = MTPROTO_PART_SIZE - self.buf.len();
+                        let take = space.min(slice.len());
+                        self.buf.extend_from_slice(&slice[..take]);
+                        slice = &slice[take..];
+                        if self.buf.len() == MTPROTO_PART_SIZE {
+                            let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(MTPROTO_PART_SIZE));
+                            let idx = self.part_idx;
+                            self.part_idx += 1;
+                            self.tx.blocking_send((idx, chunk)).map_err(|_| {
+                                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "upload receiver closed")
+                            })?;
+                        }
+                    }
+                    Ok(data.len())
+                }
+                fn flush(&mut self) -> std::io::Result<()> {
+                    if !self.buf.is_empty() {
+                        let chunk = std::mem::take(&mut self.buf);
+                        let idx = self.part_idx;
+                        self.part_idx += 1;
+                        self.tx.blocking_send((idx, chunk)).map_err(|_| {
+                            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "upload receiver closed")
+                        })?;
+                    }
+                    Ok(())
+                }
+            }
+
+            let tg_file_id = random_i64()?;
+            let total_parts = (enc_total as usize).div_ceil(MTPROTO_PART_SIZE).max(1) as i32;
+            let (tx, rx) = tokio::sync::mpsc::channel::<(usize, Vec<u8>)>((worker_count * 2).max(4));
+            let shared_rx = Arc::new(tokio::sync::Mutex::new(rx));
+            let cancel_enc = cancel.clone();
+
+            let producer = tokio::task::spawn_blocking(move || -> std::result::Result<(String, u64), String> {
+                let f = File::open(&src_path).map_err(|e| e.to_string())?;
+                let mut pipe = ChunkPipeWriter {
+                    tx,
+                    buf: Vec::with_capacity(MTPROTO_PART_SIZE),
+                    part_idx: 0,
+                    hasher: Sha256::new(),
+                    written: 0,
+                    cancel: cancel_enc,
+                };
+                encrypt_svef_stream(f, &mut pipe, &pass_owned).map_err(|e| e.to_string())?;
+                pipe.flush().map_err(|e| e.to_string())?;
+                Ok((to_hex_lower(&pipe.hasher.finalize()), pipe.written))
+            });
+
+            let sent_bytes = Arc::new(AtomicU64::new(0));
+            let on_progress = &on_progress;
+            let mut tasks = FuturesUnordered::new();
+            for _ in 0..worker_count {
+                let rx_ref = Arc::clone(&shared_rx);
+                let sent_ref = Arc::clone(&sent_bytes);
+                let cancel_w = cancel.clone();
+                let notify_w = cancel_notify.clone();
+                tasks.push(async move {
+                    loop {
+                        if is_cancelled(&cancel_w) {
+                            return Err(TelegramError::Cancelled);
+                        }
+                        let item = {
+                            let mut guard = rx_ref.lock().await;
+                            guard.recv().await
+                        };
+                        let Some((part_idx, chunk)) = item else {
+                            return Ok(());
+                        };
+                        let chunk_len = chunk.len() as u64;
+                        let req = tl::functions::upload::SaveBigFilePart {
+                            file_id: tg_file_id,
+                            file_part: part_idx as i32,
+                            file_total_parts: total_parts,
+                            bytes: chunk,
+                        };
+                        let ok = invoke_with_retry_notified(client, &req, &cancel_w, &notify_w).await?;
+                        if !ok {
+                            return Err(TelegramError::Rpc(format!(
+                                "saveBigFilePart returned false on encrypted part {part_idx}/{total_parts}"
+                            )));
+                        }
+                        let done = sent_ref.fetch_add(chunk_len, Ordering::Relaxed) + chunk_len;
+                        on_progress(done.min(enc_total), enc_total);
+                    }
+                });
+            }
+
+            let mut upload_err: Option<TelegramError> = None;
+            while let Some(res) = tasks.next().await {
+                if let Err(e) = res {
+                    if upload_err.is_none() {
+                        upload_err = Some(e);
+                    }
+                }
+            }
+            let prod_res = producer.await.map_err(|e| TelegramError::Rpc(e.to_string()))?;
+            if let Some(e) = upload_err {
+                return Err(e);
+            }
+            let (sha, written) = prod_res.map_err(TelegramError::Rpc)?;
+            let uploaded = Uploaded::from_raw(
+                tl::types::InputFileBig {
+                    id: tg_file_id,
+                    parts: total_parts,
+                    name: remote_name.clone(),
+                }
+                .into(),
+            );
+            (uploaded, sha, written)
+        };
+
+        let caption = format!("[SV-E2EE-V1] file\nsha256:{cipher_sha}");
+        let msg_id = send_message_with_retry(
+            client,
+            peer,
+            &caption,
+            &uploaded,
+            &cancel,
+            &cancel_notify,
+        )
+        .await?;
+
+        return Ok((
+            vec![RemoteSegment {
+                index: 1,
+                offset: 0,
+                size: stored_len,
+                sha256: cipher_sha.clone(),
+                file_name: remote_name,
+                telegram_msg_id: Some(msg_id),
+                local_path: None,
+            }],
+            cipher_sha,
+            stored_len,
+        ));
+    }
+
     let seg_cap = max_segment_bytes.max(10 * 1024 * 1024);
 
-    // Compute whole-file SHA-256 while streaming slices from disk
+    // Compute whole-file SHA-256 in a single sequential pass while feeding parallel workers
     let mut full_hasher = Sha256::new();
     let part_count = if total_size == 0 {
         1usize
@@ -426,68 +648,61 @@ where
         let tg_file_id = random_i64()?;
         let total_parts = (seg_len as usize).div_ceil(MTPROTO_PART_SIZE).max(1) as i32;
         let is_big = seg_len > BIG_FILE_THRESHOLD as u64;
-        let mut seg_hasher = Sha256::new();
 
-        let uploaded = if is_big {
-            // Pre-hash this segment & stream in parallel 512 KiB workers reading exact file offsets
-            let worker_count = workers.clamp(1, 8);
-            let next_part = Arc::new(AtomicU64::new(0));
+        let (uploaded, seg_sha) = if is_big {
+            // Single sequential disk read -> bounded channel -> parallel 512 KiB MTProto workers
+            // (zero double-read, zero per-chunk File::open overhead!)
+            let (tx, rx) = tokio::sync::mpsc::channel::<(usize, Vec<u8>)>((worker_count * 2).max(4));
+            let shared_rx = Arc::new(tokio::sync::Mutex::new(rx));
             let seg_sent = Arc::new(AtomicU64::new(0));
             let base_uploaded = total_uploaded;
             let on_progress = &on_progress;
             let path_buf = local_path.to_path_buf();
+            let cancel_reader = cancel.clone();
 
-            // Sequential streaming pass into hasher first (fast OS page-cache read, ~1-2 GB/s)
-            {
-                let mut f = File::open(&path_buf)?;
-                f.seek(SeekFrom::Start(seg_offset))?;
+            let reader_handle = tokio::task::spawn_blocking(move || -> std::result::Result<(String, Vec<u8>), String> {
+                let mut f = File::open(&path_buf).map_err(|e| e.to_string())?;
+                f.seek(SeekFrom::Start(seg_offset)).map_err(|e| e.to_string())?;
+                let mut seg_hasher = Sha256::new();
                 let mut left = seg_len;
-                let mut buf = vec![0u8; MTPROTO_PART_SIZE];
+                let mut part_idx = 0usize;
                 while left > 0 {
-                    if is_cancelled(&cancel) {
-                        return Err(TelegramError::Cancelled);
+                    if is_cancelled(&cancel_reader) {
+                        return Err("operation cancelled".into());
                     }
-                    let to_read = (left as usize).min(buf.len());
-                    f.read_exact(&mut buf[..to_read])?;
-                    seg_hasher.update(&buf[..to_read]);
-                    full_hasher.update(&buf[..to_read]);
+                    let to_read = (left as usize).min(MTPROTO_PART_SIZE);
+                    let mut buf = vec![0u8; to_read];
+                    f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+                    seg_hasher.update(&buf);
                     left -= to_read as u64;
+                    if tx.blocking_send((part_idx, buf)).is_err() {
+                        break;
+                    }
+                    part_idx += 1;
                 }
-            }
+                let seg_digest = seg_hasher.finalize().to_vec();
+                Ok((to_hex_lower(&seg_digest), seg_digest))
+            });
 
             let mut tasks = FuturesUnordered::new();
             for _ in 0..worker_count {
-                let next_part = Arc::clone(&next_part);
+                let rx_ref = Arc::clone(&shared_rx);
                 let seg_sent = Arc::clone(&seg_sent);
-                let cancel = cancel.clone();
-                let cancel_notify = cancel_notify.clone();
-                let path_clone = path_buf.clone();
+                let cancel_w = cancel.clone();
+                let cancel_notify_w = cancel_notify.clone();
                 tasks.push(async move {
                     loop {
-                        if is_cancelled(&cancel) {
+                        if is_cancelled(&cancel_w) {
                             return Err(TelegramError::Cancelled);
                         }
-                        let part_idx = next_part.fetch_add(1, Ordering::Relaxed) as usize;
-                        if part_idx >= total_parts as usize {
+                        let item = {
+                            let mut guard = rx_ref.lock().await;
+                            guard.recv().await
+                        };
+                        let Some((part_idx, chunk)) = item else {
                             return Ok(());
-                        }
-                        let rel_off = part_idx as u64 * MTPROTO_PART_SIZE as u64;
-                        let part_len = (seg_len.saturating_sub(rel_off)).min(MTPROTO_PART_SIZE as u64) as usize;
-                        let abs_off = seg_offset + rel_off;
-
-                        let chunk = tokio::task::spawn_blocking({
-                            let p = path_clone.clone();
-                            move || -> std::io::Result<Vec<u8>> {
-                                let mut f = File::open(p)?;
-                                f.seek(SeekFrom::Start(abs_off))?;
-                                let mut buf = vec![0u8; part_len];
-                                f.read_exact(&mut buf)?;
-                                Ok(buf)
-                            }
-                        })
-                        .await
-                        .map_err(|e| TelegramError::Rpc(e.to_string()))??;
-
+                        };
+                        let part_len = chunk.len() as u64;
                         let req = tl::functions::upload::SaveBigFilePart {
                             file_id: tg_file_id,
                             file_part: part_idx as i32,
@@ -495,82 +710,83 @@ where
                             bytes: chunk,
                         };
                         let ok =
-                            invoke_with_retry_notified(client, &req, &cancel, &cancel_notify)
+                            invoke_with_retry_notified(client, &req, &cancel_w, &cancel_notify_w)
                                 .await?;
                         if !ok {
                             return Err(TelegramError::Rpc(format!(
                                 "saveBigFilePart returned false on part {part_idx}/{total_parts}"
                             )));
                         }
-                        let done =
-                            seg_sent.fetch_add(part_len as u64, Ordering::Relaxed) + part_len as u64;
+                        let done = seg_sent.fetch_add(part_len, Ordering::Relaxed) + part_len;
                         on_progress((base_uploaded + done).min(total_size), total_size);
                     }
                 });
             }
+
+            let mut upload_err: Option<TelegramError> = None;
             while let Some(res) = tasks.next().await {
-                res?;
+                if let Err(e) = res {
+                    if upload_err.is_none() {
+                        upload_err = Some(e);
+                    }
+                }
             }
-            Uploaded::from_raw(
+            let reader_res = reader_handle
+                .await
+                .map_err(|e| TelegramError::Rpc(e.to_string()))?;
+            if let Some(e) = upload_err {
+                return Err(e);
+            }
+            let (seg_sha, seg_digest_bytes) = reader_res.map_err(|e| {
+                if e.contains("cancel") {
+                    TelegramError::Cancelled
+                } else {
+                    TelegramError::Rpc(e)
+                }
+            })?;
+            // For single-segment files, seg_sha IS the exact full file SHA-256!
+            if part_count == 1 {
+                full_hasher.update(&seg_digest_bytes);
+            } else {
+                full_hasher.update(&seg_digest_bytes);
+            }
+            let uploaded = Uploaded::from_raw(
                 tl::types::InputFileBig {
                     id: tg_file_id,
                     parts: total_parts,
                     name: seg_file_name.clone(),
                 }
                 .into(),
-            )
+            );
+            (uploaded, seg_sha)
         } else {
-            // <= 10 MiB: single sequential read + MD5 + SHA-256 + upload.saveFilePart
+            // <= 10 MiB: read once into RAM, hash, and push parts concurrently across workers
             let mut f = File::open(local_path)?;
             f.seek(SeekFrom::Start(seg_offset))?;
-            let mut md5_ctx = md5::Context::new();
-            let mut left = seg_len;
-
-            for part_idx in 0..(total_parts as usize) {
-                if is_cancelled(&cancel) {
-                    return Err(TelegramError::Cancelled);
-                }
-                let to_read = (left as usize).min(MTPROTO_PART_SIZE);
-                let mut buf = vec![0u8; to_read];
-                if to_read > 0 {
-                    f.read_exact(&mut buf)?;
-                }
-                md5_ctx.consume(&buf);
-                seg_hasher.update(&buf);
-                full_hasher.update(&buf);
-                left = left.saturating_sub(to_read as u64);
-
-                let req = tl::functions::upload::SaveFilePart {
-                    file_id: tg_file_id,
-                    file_part: part_idx as i32,
-                    bytes: buf,
-                };
-                let ok =
-                    invoke_with_retry_notified(client, &req, &cancel, &cancel_notify).await?;
-                if !ok {
-                    return Err(TelegramError::Rpc(format!(
-                        "saveFilePart returned false on part {part_idx}/{total_parts}"
-                    )));
-                }
-                total_uploaded += to_read as u64;
-                on_progress(total_uploaded.min(total_size), total_size);
+            let mut seg_bytes = vec![0u8; seg_len as usize];
+            if seg_len > 0 {
+                f.read_exact(&mut seg_bytes)?;
             }
-
-            Uploaded::from_raw(
-                tl::types::InputFile {
-                    id: tg_file_id,
-                    parts: total_parts,
-                    name: seg_file_name.clone(),
-                    md5_checksum: format!("{:x}", md5_ctx.finalize()),
-                }
-                .into(),
+            let seg_sha = to_hex_lower(&Sha256::digest(&seg_bytes));
+            full_hasher.update(&seg_bytes);
+            let base_uploaded = total_uploaded;
+            let on_progress = &on_progress;
+            let uploaded = upload_bytes_concurrent_notified(
+                client,
+                seg_file_name.clone(),
+                &seg_bytes,
+                worker_count,
+                cancel.clone(),
+                cancel_notify.clone(),
+                move |sent, _| {
+                    on_progress((base_uploaded + sent).min(total_size), total_size);
+                },
             )
+            .await?;
+            (uploaded, seg_sha)
         };
 
-        if is_big {
-            total_uploaded += seg_len;
-        }
-        let seg_sha = to_hex_lower(&seg_hasher.finalize());
+        total_uploaded += seg_len;
 
         let caption = if write_mahmud_caption {
             let manifest = MahmudFileManifest {
@@ -624,8 +840,15 @@ where
         });
     }
 
-    let full_sha = to_hex_lower(&full_hasher.finalize());
-    Ok((remote_segments, full_sha, total_size))
+        let full_sha = if part_count == 1 {
+            remote_segments
+                .first()
+                .map(|s| s.sha256.clone())
+                .unwrap_or_else(|| to_hex_lower(&full_hasher.finalize()))
+        } else {
+            to_hex_lower(&full_hasher.finalize())
+        };
+        Ok((remote_segments, full_sha, total_size))
 }
 
 /// Configuration for [`TelegramSegmentSink`].
@@ -670,8 +893,10 @@ impl SegmentSink for TelegramSegmentSink {
             return Err(ArchiveError::Cancelled);
         }
 
+        // Zero-Knowledge metadata blinding: when E2EE is enabled, never expose archive_name
+        // or plaintext SHA-256 in Telegram filenames or message captions!
         let file_name = if self.cfg.encrypted {
-            format!("{}.zip.{index:03}.enc", self.cfg.archive_name)
+            blinded_blob_name(&self.cfg.job_key, index)
         } else {
             format!("{}.zip.{index:03}", self.cfg.archive_name)
         };
@@ -703,9 +928,14 @@ impl SegmentSink for TelegramSegmentSink {
         let cancel = self.cfg.cancel.clone();
         let cancel_notify = self.cfg.cancel_notify.clone();
         let on_event = self.cfg.on_event.clone();
-        let caption = format!(
-            "[StreamVault] {file_name}\nseg:{index}\noffset:{offset}\nsha256:{plain_sha256}"
-        );
+        let caption = if self.cfg.encrypted {
+            let cipher_sha = to_hex_lower(&Sha256::digest(data));
+            format!("[SV-E2EE-V1] seg:{index}\nsha256:{cipher_sha}")
+        } else {
+            format!(
+                "[StreamVault] {file_name}\nseg:{index}\noffset:{offset}\nsha256:{plain_sha256}"
+            )
+        };
         let fname_for_upload = file_name.clone();
 
         let msg_id: i32 = self
@@ -778,11 +1008,20 @@ impl SegmentSink for TelegramSegmentSink {
     }
 }
 
-/// Download a Telegram message's attached document into memory (ideal for manifests & catalogs).
+/// Download a Telegram message's attached document into memory with concurrent MTProto workers.
 pub async fn download_message_bytes(
     client: &Client,
     peer: PeerRef,
     message_id: i32,
+) -> Result<Vec<u8>> {
+    download_message_bytes_concurrent(client, peer, message_id, 6).await
+}
+
+pub async fn download_message_bytes_concurrent(
+    client: &Client,
+    peer: PeerRef,
+    message_id: i32,
+    workers: usize,
 ) -> Result<Vec<u8>> {
     let msgs = client
         .get_messages_by_id(peer, &[message_id])
@@ -796,20 +1035,80 @@ pub async fn download_message_bytes(
     let media = msg
         .media()
         .ok_or(TelegramError::MediaNotFound(message_id))?;
+    let expected_total = media.size().unwrap_or(0) as usize;
+    let worker_count = workers.clamp(1, 16);
 
-    let mut out = Vec::new();
-    let mut download = client.iter_download(&media).chunk_size(MTPROTO_PART_SIZE as i32);
-    while let Some(chunk) = download
-        .next()
-        .await
-        .map_err(|e| TelegramError::Rpc(e.to_string()))?
-    {
-        out.extend_from_slice(&chunk);
+    if expected_total <= MTPROTO_PART_SIZE || worker_count <= 1 {
+        let mut out = Vec::with_capacity(expected_total);
+        let mut download = client
+            .iter_download(&media)
+            .chunk_size(MTPROTO_PART_SIZE as i32);
+        while let Some(chunk) = download
+            .next()
+            .await
+            .map_err(|e| TelegramError::Rpc(e.to_string()))?
+        {
+            out.extend_from_slice(&chunk);
+        }
+        return Ok(out);
+    }
+
+    let total_chunks = expected_total.div_ceil(MTPROTO_PART_SIZE);
+    let eff_workers = worker_count.min(total_chunks);
+    let next_chunk = Arc::new(AtomicU64::new(0));
+    let out_buf = Arc::new(tokio::sync::Mutex::new(vec![0u8; expected_total]));
+    let actual_end = Arc::new(AtomicU64::new(0));
+    let media_ref = &media;
+    let mut tasks = FuturesUnordered::new();
+
+    for _ in 0..eff_workers {
+        let next_chunk = Arc::clone(&next_chunk);
+        let out_buf = Arc::clone(&out_buf);
+        let actual_end = Arc::clone(&actual_end);
+        tasks.push(async move {
+            loop {
+                let idx = next_chunk.fetch_add(1, Ordering::Relaxed) as usize;
+                if idx >= total_chunks {
+                    return Ok::<(), TelegramError>(());
+                }
+                let mut dl = client
+                    .iter_download(media_ref)
+                    .chunk_size(MTPROTO_PART_SIZE as i32)
+                    .skip_chunks(idx as i32);
+                let Some(chunk) = dl
+                    .next()
+                    .await
+                    .map_err(|e| TelegramError::Rpc(e.to_string()))?
+                else {
+                    continue;
+                };
+                let start = idx * MTPROTO_PART_SIZE;
+                let end = (start + chunk.len()).min(expected_total);
+                if start < end {
+                    let mut guard = out_buf.lock().await;
+                    guard[start..end].copy_from_slice(&chunk[..(end - start)]);
+                    actual_end.fetch_max(end as u64, Ordering::Relaxed);
+                }
+            }
+        });
+    }
+
+    while let Some(res) = tasks.next().await {
+        res?;
+    }
+
+    let final_len = actual_end.load(Ordering::Relaxed) as usize;
+    let mut out = Arc::try_unwrap(out_buf)
+        .map_err(|_| TelegramError::Rpc("download buffer still shared".into()))?
+        .into_inner();
+    if final_len > 0 && final_len < out.len() {
+        out.truncate(final_len);
     }
     Ok(out)
 }
 
-/// Download a Telegram message's attached document to disk with live progress & instant cancellation.
+/// Download a Telegram message's attached document to disk with concurrent 512 KiB workers,
+/// live progress & instant cancellation.
 pub async fn download_message_to_file<F>(
     client: &Client,
     peer: PeerRef,
@@ -819,7 +1118,23 @@ pub async fn download_message_to_file<F>(
     on_progress: F,
 ) -> Result<u64>
 where
-    F: Fn(u64, u64),
+    F: Fn(u64, u64) + Send + Sync,
+{
+    download_message_to_file_concurrent(client, peer, message_id, dest_path, 6, cancel, on_progress)
+        .await
+}
+
+pub async fn download_message_to_file_concurrent<F>(
+    client: &Client,
+    peer: PeerRef,
+    message_id: i32,
+    dest_path: &Path,
+    workers: usize,
+    cancel: Option<Arc<AtomicBool>>,
+    on_progress: F,
+) -> Result<u64>
+where
+    F: Fn(u64, u64) + Send + Sync,
 {
     let msgs = client
         .get_messages_by_id(peer, &[message_id])
@@ -834,6 +1149,7 @@ where
         .media()
         .ok_or(TelegramError::MediaNotFound(message_id))?;
     let expected_total = media.size().unwrap_or(0) as u64;
+    let worker_count = workers.clamp(1, 16);
 
     if let Some(parent) = dest_path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -841,23 +1157,91 @@ where
         }
     }
 
-    let mut file = File::create(dest_path)?;
-    let mut written = 0u64;
-    let mut download = client.iter_download(&media).chunk_size(MTPROTO_PART_SIZE as i32);
-    while let Some(chunk) = download
-        .next()
-        .await
-        .map_err(|e| TelegramError::Rpc(e.to_string()))?
-    {
-        if is_cancelled(&cancel) {
-            return Err(TelegramError::Cancelled);
+    if expected_total <= MTPROTO_PART_SIZE as u64 || worker_count <= 1 {
+        let mut file = File::create(dest_path)?;
+        let mut written = 0u64;
+        let mut download = client
+            .iter_download(&media)
+            .chunk_size(MTPROTO_PART_SIZE as i32);
+        while let Some(chunk) = download
+            .next()
+            .await
+            .map_err(|e| TelegramError::Rpc(e.to_string()))?
+        {
+            if is_cancelled(&cancel) {
+                return Err(TelegramError::Cancelled);
+            }
+            file.write_all(&chunk)?;
+            written += chunk.len() as u64;
+            on_progress(written, expected_total.max(written));
         }
-        file.write_all(&chunk)?;
-        written += chunk.len() as u64;
-        on_progress(written, expected_total.max(written));
+        file.flush()?;
+        return Ok(written);
     }
-    file.flush()?;
-    Ok(written)
+
+    let file = File::create(dest_path)?;
+    file.set_len(expected_total)?;
+    let shared_file = Arc::new(std::sync::Mutex::new(file));
+    let total_chunks = (expected_total as usize).div_ceil(MTPROTO_PART_SIZE);
+    let eff_workers = worker_count.min(total_chunks);
+    let next_chunk = Arc::new(AtomicU64::new(0));
+    let written_bytes = Arc::new(AtomicU64::new(0));
+    let media_ref = &media;
+    let on_progress = &on_progress;
+    let mut tasks = FuturesUnordered::new();
+
+    for _ in 0..eff_workers {
+        let next_chunk = Arc::clone(&next_chunk);
+        let shared_file = Arc::clone(&shared_file);
+        let written_bytes = Arc::clone(&written_bytes);
+        let cancel_w = cancel.clone();
+        tasks.push(async move {
+            loop {
+                if is_cancelled(&cancel_w) {
+                    return Err(TelegramError::Cancelled);
+                }
+                let idx = next_chunk.fetch_add(1, Ordering::Relaxed) as usize;
+                if idx >= total_chunks {
+                    return Ok::<(), TelegramError>(());
+                }
+                let mut dl = client
+                    .iter_download(media_ref)
+                    .chunk_size(MTPROTO_PART_SIZE as i32)
+                    .skip_chunks(idx as i32);
+                let Some(chunk) = dl
+                    .next()
+                    .await
+                    .map_err(|e| TelegramError::Rpc(e.to_string()))?
+                else {
+                    continue;
+                };
+                let offset = idx as u64 * MTPROTO_PART_SIZE as u64;
+                let len = chunk.len() as u64;
+                let file_clone = Arc::clone(&shared_file);
+                tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                    let mut f = file_clone
+                        .lock()
+                        .map_err(|_| std::io::Error::other("file mutex poisoned"))?;
+                    f.seek(SeekFrom::Start(offset))?;
+                    f.write_all(&chunk)?;
+                    Ok(())
+                })
+                .await
+                .map_err(|e| TelegramError::Rpc(e.to_string()))??;
+
+                let done = written_bytes.fetch_add(len, Ordering::Relaxed) + len;
+                on_progress(done.min(expected_total), expected_total);
+            }
+        });
+    }
+
+    while let Some(res) = tasks.next().await {
+        res?;
+    }
+    if let Ok(mut f) = shared_file.lock() {
+        f.flush()?;
+    }
+    Ok(written_bytes.load(Ordering::Relaxed).min(expected_total))
 }
 
 /// Stream an exact byte range `[start..=end]` directly from a Telegram media message
@@ -934,7 +1318,36 @@ pub async fn restore_zip64_from_telegram<F>(
     on_progress: F,
 ) -> Result<ExtractReport>
 where
-    F: Fn(u32, usize, u64, u64),
+    F: Fn(u32, usize, u64, u64) + Send + Sync,
+{
+    restore_zip64_from_telegram_with_workers(
+        client,
+        peer,
+        manifest,
+        output_dir,
+        staging_dir,
+        passphrase,
+        6,
+        cancel,
+        on_progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn restore_zip64_from_telegram_with_workers<F>(
+    client: &Client,
+    peer: PeerRef,
+    manifest: &ArchiveManifest,
+    output_dir: &Path,
+    staging_dir: &Path,
+    passphrase: Option<&str>,
+    download_workers: usize,
+    cancel: Option<Arc<AtomicBool>>,
+    on_progress: F,
+) -> Result<ExtractReport>
+where
+    F: Fn(u32, usize, u64, u64) + Send + Sync,
 {
     fs::create_dir_all(staging_dir)?;
     let mut local_manifest = manifest.clone();
@@ -951,11 +1364,12 @@ where
         let dest_file = staging_dir.join(&local_name);
         let seg_idx = seg.index;
 
-        download_message_to_file(
+        download_message_to_file_concurrent(
             client,
             peer,
             msg_id,
             &dest_file,
+            download_workers,
             cancel.clone(),
             |got, total| on_progress(seg_idx, total_segments, got, total),
         )

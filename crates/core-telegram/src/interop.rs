@@ -288,6 +288,10 @@ pub fn build_senapati_index_payloads(
 
     let mut entries = Vec::new();
     for node in nodes {
+        // Never leak Zero-Knowledge E2EE filenames or trashed items into plaintext Telegram indexes
+        if node.encrypted || node.trashed_at.is_some() {
+            continue;
+        }
         let parent_rel = folder_paths
             .get(&node.id)
             .map(String::as_str)
