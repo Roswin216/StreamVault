@@ -6,6 +6,30 @@ All notable milestones in **StreamVault** are documented chronologically here so
 
 ---
 
+## [v0.2.5] - 2026-12-19 — Native Multi-Folder Drag-and-Drop, Zero-Knowledge E2EE (`SVEF01`), Tombstone Purge & Network/Speed Overhaul
+
+### Added
+- **Native Windows Explorer Multi-Folder Drag-and-Drop & Pointer Drag (`apps/desktop`, `core-archive`, `apps/server/src/jobs.rs`, `DropUploadModal.tsx`, `App.tsx`):**
+  - Integrated `wry`'s native Win32 `with_drag_drop_handler` (`CF_HDROP` + `IShellItemArray` long-path fallback) inside `StreamVault.exe` to receive real filesystem paths for dropped folders and files (fixing `Failed to read the file` when dropping directories from Explorer).
+  - Added **`DropUploadModal`**: choose **Zero-Disk ZIP64 Backup** (either separate queued ZIP64 archives per folder or combined into a single multi-source archive via `pack_sources_to_sink`) or **Direct Uncompressed Upload**, with target vault, RAM buffer presets, Smart Codec, and optional E2EE.
+  - Serializes concurrent ZIP64 backups with a semaphore (`queued` stage) so dropping multiple large folders at once never multiplies Ping-Pong RAM consumption.
+  - Replaced HTML5 `draggable` (disabled by WebView2 when `IDropTarget` is overridden on Windows) with pointer-based drag-and-drop (`data-sv-drop-target`) for reorganizing files/folders onto folders, breadcrumbs, and sidebar nav items.
+  - Added graceful browser-mode folder-drop detection (`webkitGetAsEntry().isDirectory`).
+- **Zero-Knowledge E2EE Hardening (`core-archive/src/crypto.rs`, `core-telegram/src/transfer.rs`, `interop.rs`):**
+  - Upgraded PBKDF2-HMAC-SHA256 to `600,000` iterations (backward-compatible with legacy `100,000` manifests) and added volatile key zeroization on `Drop`.
+  - Added streaming authenticated **`SVEF01`** encryption (4 MiB AES-256-GCM chunks with anti-truncation `is_final` AAD) for direct uploads, blinded `sv_*.bin` filenames, omitted plaintext captions, and excluded encrypted/trashed nodes from `teledrive_index gz:`.
+  - Added passphrase confirmation + strong key generator in backup/upload modals, locked preview modal, and download passphrase prompt.
+- **SOCKS5 Proxy / DNS / VPN & Live Connectivity Test (`apps/server/src/routes.rs`, `SettingsView.tsx`):**
+  - Enabled `grammers-mtsender` `proxy` feature (plus `critical-section/std` for Windows GNU linking), wired real MTProto `proxy_url`, DNS mode (`System / Cloudflare / Google / Quad9 / Custom`), VPN/Tunnel config, and `POST /api/network/test`.
+- **Configurable RAM Buffer & Throughput Optimizations (`core-archive`, `core-telegram/src/transfer.rs`, `settings.rs`):**
+  - Added RAM buffer presets (`16M–1024M` + custom `8–1900 MiB`), default Deflate level `3`, `512 KiB` I/O buffers, single-pass disk streaming upload, concurrent `SaveFilePart` (`<= 10 MiB`), concurrent MTProto download workers, and `1–16` parallel upload/download worker sliders (default `6`).
+
+### Fixed
+- **Permanent Delete Resurrection on Channel Sync (`core-catalog`, `core-telegram`, `routes.rs`):**
+  - Added persisted `purged_node_ids` and `purged_msg_ids` tombstones across `catalog.json` and `CatalogSnapshot`, filtered purged entries during `scan_channel_interop` / `merge_snapshot_json`, and refreshed/deleted old pinned snapshots on Telegram after permanent delete or empty trash.
+
+---
+
 ## [v0.2.1] - 2026-12-14 — Accurate 2-Stage Progress + ETA, Deterministic E2EE Pause/Resume & Storage Overview
 
 ### Added

@@ -1,13 +1,61 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Instant;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Icon, WindowBuilder};
-use wry::{WebContext, WebViewBuilder};
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
+
+#[derive(Debug)]
+enum DesktopEvent {
+    DragDrop(DragDropEvent),
+}
+
+#[derive(Serialize)]
+struct DroppedPathInfo {
+    path: String,
+    name: String,
+    is_dir: bool,
+    size: u64,
+}
+
+fn inspect_dropped_paths(paths: &[PathBuf]) -> String {
+    let items: Vec<DroppedPathInfo> = paths
+        .iter()
+        .map(|p| {
+            let meta = std::fs::metadata(p)
+                .or_else(|_| std::fs::symlink_metadata(p))
+                .ok();
+            let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+            let size = meta
+                .as_ref()
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| p.to_string_lossy().into_owned());
+            DroppedPathInfo {
+                path: p.to_string_lossy().into_owned(),
+                name,
+                is_dir,
+                size,
+            }
+        })
+        .collect();
+    serde_json::to_string(&items)
+        .unwrap_or_else(|_| "[]".into())
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
 
 fn default_data_dir() -> PathBuf {
     #[cfg(windows)]
@@ -155,7 +203,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "StreamVault backend thread exited early")??;
 
     // Create native Win32 window + embedded WebView2
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
     let mut builder = WindowBuilder::new()
         .with_title("StreamVault")
         .with_inner_size(LogicalSize::new(1340.0, 860.0))
@@ -176,20 +225,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     apply_windows_dark_titlebar(&window);
 
     let mut web_context = WebContext::new(Some(webview_data_dir));
-    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
         .with_background_color((0x13, 0x13, 0x14, 0xFF))
+        .with_initialization_script("window.__STREAMVAULT_DESKTOP__ = true;")
+        .with_drag_drop_handler(move |evt| {
+            let _ = proxy.send_event(DesktopEvent::DragDrop(evt));
+            true
+        })
         .build(&window)?;
 
+    let mut last_over_emit = Instant::now();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(DesktopEvent::DragDrop(drop_evt)) => match drop_evt {
+                DragDropEvent::Enter { paths, .. } => {
+                    let items_json = inspect_dropped_paths(&paths);
+                    let js = format!(
+                        "window.dispatchEvent(new CustomEvent('sv-os-drag-enter', {{ detail: {{ items: {items_json} }} }}));"
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+                DragDropEvent::Over { .. } => {
+                    if last_over_emit.elapsed().as_millis() >= 60 {
+                        last_over_emit = Instant::now();
+                        let _ = webview.evaluate_script(
+                            "window.dispatchEvent(new CustomEvent('sv-os-drag-over'));",
+                        );
+                    }
+                }
+                DragDropEvent::Leave => {
+                    let _ = webview.evaluate_script(
+                        "window.dispatchEvent(new CustomEvent('sv-os-drag-leave'));",
+                    );
+                }
+                DragDropEvent::Drop { paths, .. } => {
+                    window.set_focus();
+                    let items_json = inspect_dropped_paths(&paths);
+                    let js = format!(
+                        "window.dispatchEvent(new CustomEvent('sv-os-drop', {{ detail: {{ items: {items_json} }} }}));"
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+                _ => {}
+            },
+            _ => {}
         }
     });
 }

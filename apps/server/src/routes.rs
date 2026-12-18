@@ -809,10 +809,22 @@ async fn resume_checkpoint(
         ));
     }
     let cfg = state.settings.get();
+    let split_sources: Vec<String> = cp
+        .source_path
+        .split(" | ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
     let start_req = StartBackupRequest {
         vault_id: cp.vault_id,
         parent_id: cp.parent_id,
         source_path: cp.source_path,
+        source_paths: if split_sources.len() > 1 {
+            split_sources
+        } else {
+            Vec::new()
+        },
         archive_name: cp.archive_name,
         segment_mb: (cp.segment_size / (1024 * 1024)).max(1),
         codec: cp.codec,

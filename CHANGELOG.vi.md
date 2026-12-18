@@ -6,6 +6,30 @@ Tất cả các mốc phát triển quan trọng của **StreamVault** được 
 
 ---
 
+## [v0.2.5] - 2026-12-19 — Kéo thả nhiều thư mục native, E2EE Zero-Knowledge (`SVEF01`), Chống đồng bộ lại khi xóa & Tối ưu mạng/tốc độ
+
+### Tính năng mới
+- **Kéo thả nhiều thư mục / tệp trực tiếp từ Windows Explorer & kéo-thả nội bộ bằng con trỏ (`apps/desktop`, `core-archive`, `apps/server/src/jobs.rs`, `DropUploadModal.tsx`, `App.tsx`):**
+  - Tích hợp native Win32 `with_drag_drop_handler` của `wry` (`CF_HDROP` + `IShellItemArray` hỗ trợ đường dẫn dài) trong `StreamVault.exe`, sửa triệt để lỗi `Failed to read the file` khi kéo thư mục từ Explorer thả vào ứng dụng.
+  - Thêm hộp thoại **`DropUploadModal`**: chọn **Backup ZIP64 (nén RAM)** (tạo riêng từng bản ZIP64 xếp hàng nối tiếp, hoặc gộp chung 1 bản multi-source qua `pack_sources_to_sink`) hay **Tải trực tiếp (không nén)**, kèm chọn kho đích, mức RAM đệm, codec và mã hóa E2EE.
+  - Xếp hàng tuần tự các tác vụ ZIP64 bằng semaphore (`queued`) để kéo thả 4+ thư mục lớn cùng lúc không bị nhân RAM Ping-Pong.
+  - Thay HTML5 `draggable` (bị WebView2 vô hiệu hóa khi ghi đè `IDropTarget` trên Windows) bằng kéo-thả dựa trên Pointer Events (`data-sv-drop-target`) để sắp xếp tệp/thư mục vào thư mục, breadcrumb và thanh bên mượt mà.
+  - Hỗ trợ phát hiện thư mục khi kéo thả ở chế độ trình duyệt (`webkitGetAsEntry().isDirectory`).
+- **Tăng cường mã hóa đầu cuối Zero-Knowledge (`core-archive/src/crypto.rs`, `core-telegram/src/transfer.rs`, `interop.rs`):**
+  - Nâng PBKDF2-HMAC-SHA256 lên `600,000` vòng (vẫn tương thích giải mã manifest cũ `100,000` vòng) và tự động xóa khóa trên RAM khi `Drop`.
+  - Thêm định dạng **`SVEF01`** mã hóa stream theo khối 4 MiB AES-256-GCM (chống cắt xén bằng AAD `is_final`) cho chế độ tải trực tiếp, ẩn tên tệp thành `sv_*.bin`, không gửi caption rõ và loại bỏ tệp mã hóa/thùng rác khỏi `teledrive_index gz:`.
+  - Thêm xác nhận mật khẩu, nút tạo khóa mạnh, màn hình khóa xem trước và hỏi mật khẩu khi tải xuống.
+- **Proxy SOCKS5 / DNS / VPN & Kiểm tra kết nối trực tiếp (`apps/server/src/routes.rs`, `SettingsView.tsx`):**
+  - Bật tính năng `proxy` trên `grammers-mtsender` (kèm `critical-section/std` khi build Windows GNU), kết nối thật `proxy_url`, cấu hình DNS (`System / Cloudflare / Google / Quad9 / Custom`), VPN/Tunnel và endpoint `POST /api/network/test`.
+- **Tùy chọn RAM đệm & Tối ưu tốc độ truyền tải (`core-archive`, `core-telegram/src/transfer.rs`, `settings.rs`):**
+  - Thêm preset RAM đệm (`16M–1024M` + nhập tay `8–1900 MiB`), mặc định Deflate mức `3`, bộ đệm I/O `512 KiB`, đọc ổ đĩa 1 lượt khi upload, gửi song song `SaveFilePart` (`<= 10 MiB`), tải xuống song song nhiều luồng và thanh chỉnh `1–16` luồng upload/download (mặc định `6`).
+
+### Sửa lỗi
+- **Xóa vĩnh viễn không bị đồng bộ lại khi quét kênh (`core-catalog`, `core-telegram`, `routes.rs`):**
+  - Bổ sung danh sách tombstone (`purged_node_ids`, `purged_msg_ids`) lưu bền vững trong `catalog.json` & `CatalogSnapshot`, lọc sạch khi `scan_channel_interop` / `merge_snapshot_json`, và tự cập nhật/xóa snapshot ghim cũ trên Telegram sau khi xóa vĩnh viễn hoặc dọn thùng rác.
+
+---
+
 ## [v0.2.1] - 2026-12-14 — Thanh tiến độ 2 tầng + ETA, Tạm dừng/Tiếp tục E2EE & Tổng quan bộ nhớ
 
 ### Tính năng mới

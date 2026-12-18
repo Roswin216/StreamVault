@@ -396,7 +396,10 @@ export function formatEta(seconds?: number | null, lang: Lang = 'vi'): string | 
 
 export function computeJobMetrics(job: JobInfo) {
   const isCompleted = job.state === 'completed'
-  const isScanning = job.stage === 'scanning' || (job.state === 'running' && job.bytes_total === 0)
+  const isQueued = job.state === 'running' && job.stage === 'queued'
+  const isScanning =
+    !isQueued &&
+    (job.stage === 'scanning' || (job.state === 'running' && job.bytes_total === 0))
   const hasUploadTrack =
     job.kind === 'zero_disk_backup' &&
     ((job.bytes_uploaded ?? 0) > 0 || (job.active_segment_total ?? 0) > 0)
@@ -419,11 +422,18 @@ export function computeJobMetrics(job: JobInfo) {
     (job.upload_speed_bps ?? 0) > 0 ? (job.upload_speed_bps ?? 0) : job.speed_bps
 
   return {
+    isQueued,
     isScanning,
     hasUploadTrack,
     primaryBytes,
     pct: rawPct,
-    pctLabel: isCompleted ? '100%' : job.bytes_total > 0 ? `${rawPct.toFixed(1)}%` : '…',
+    pctLabel: isCompleted
+      ? '100%'
+      : isQueued
+        ? '—'
+        : job.bytes_total > 0
+          ? `${rawPct.toFixed(1)}%`
+          : '…',
     segTotal,
     segSent,
     segPct,

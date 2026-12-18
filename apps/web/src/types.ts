@@ -262,6 +262,13 @@ export interface FsEntry {
   size: number
 }
 
+export interface DroppedPathInfo {
+  path: string
+  name: string
+  is_dir: boolean
+  size: number
+}
+
 export interface FsBrowseResponse {
   current_path: string
   parent_path?: string | null

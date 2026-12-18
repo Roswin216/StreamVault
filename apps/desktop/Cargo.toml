@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 streamvault-server = { path = "../server" }
+serde.workspace = true
+serde_json.workspace = true
 tao = "0.38"
 tokio.workspace = true
 wry = "0.58"

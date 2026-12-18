@@ -179,7 +179,8 @@ export const api = {
   startBackup: (payload: {
     vault_id: string
     parent_id: string | null
-    source_path: string
+    source_path?: string
+    source_paths?: string[]
     archive_name: string
     segment_mb: number
     codec: 'auto' | 'store' | 'deflate'

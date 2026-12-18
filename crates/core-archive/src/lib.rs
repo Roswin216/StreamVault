@@ -7,6 +7,7 @@ pub mod ntfs;
 pub mod pingpong;
 pub mod zip64;
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -96,19 +97,40 @@ pub fn pack_directory_to_sink<S, F>(
     archive_name: &str,
     options: PackOptions,
     sink: S,
+    on_progress: Option<F>,
+) -> Result<PackResult>
+where
+    S: SegmentSink,
+    F: FnMut(PackProgress<'_>),
+{
+    let src_ext = to_extended_path(source_dir)?;
+    let root_meta = fs::symlink_metadata(&src_ext)?;
+    if !root_meta.is_dir() {
+        return Err(ArchiveError::InvalidConfig(format!(
+            "source '{}' is not a directory",
+            source_dir.display()
+        )));
+    }
+    pack_sources_to_sink(&[source_dir], archive_name, options, sink, on_progress)
+}
+
+/// Stream-pack one or more local directories and/or files into a single segmented ZIP64 archive
+/// through the zero-disk Ping-Pong RAM buffer into any [`SegmentSink`].
+pub fn pack_sources_to_sink<S, F>(
+    sources: &[&Path],
+    archive_name: &str,
+    options: PackOptions,
+    sink: S,
     mut on_progress: Option<F>,
 ) -> Result<PackResult>
 where
     S: SegmentSink,
     F: FnMut(PackProgress<'_>),
 {
-    let source_ext = to_extended_path(source_dir)?;
-    let root_meta = fs::symlink_metadata(&source_ext)?;
-    if !root_meta.is_dir() {
-        return Err(ArchiveError::InvalidConfig(format!(
-            "source '{}' is not a directory",
-            source_dir.display()
-        )));
+    if sources.is_empty() {
+        return Err(ArchiveError::InvalidConfig(
+            "at least one source path is required".into(),
+        ));
     }
 
     let (ping_pong, encryption_meta) = if let Some(pass) = options.encryption_passphrase.as_deref()
@@ -148,35 +170,64 @@ where
         cancel: options.cancel,
     };
 
-    let root_prefix = if options.include_root_dir {
-        let folder_name = source_dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(archive_name);
-        let root_entry_meta = read_entry_metadata(&root_meta);
-        zip_writer.add_directory(folder_name, root_entry_meta)?;
-        state.dirs_packed += 1;
-        state.record_entry(ArchiveEntrySummary {
-            path: format!("{folder_name}/"),
-            is_dir: true,
-            size: 0,
-            compressed_size: 0,
-            mtime: root_entry_meta.timestamps.mtime,
-            ctime: root_entry_meta.timestamps.ctime,
-        });
-        folder_name.to_string()
-    } else {
-        String::new()
-    };
+    let multi_source = sources.len() > 1;
+    let mut used_root_names: HashSet<String> = HashSet::new();
 
-    walk_and_pack(
-        &source_ext,
-        &root_prefix,
-        &mut zip_writer,
-        &mut state,
-        &mut on_progress,
-    )?;
+    for source_path in sources {
+        if state.is_cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let source_ext = to_extended_path(source_path)?;
+        let root_meta = fs::symlink_metadata(&source_ext)?;
+
+        if root_meta.is_dir() {
+            let root_prefix = if options.include_root_dir || multi_source {
+                let raw_name = source_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(archive_name);
+                let folder_name = deduplicate_entry_name(raw_name, &mut used_root_names);
+                let root_entry_meta = read_entry_metadata(&root_meta);
+                zip_writer.add_directory(&folder_name, root_entry_meta)?;
+                state.dirs_packed += 1;
+                state.record_entry(ArchiveEntrySummary {
+                    path: format!("{folder_name}/"),
+                    is_dir: true,
+                    size: 0,
+                    compressed_size: 0,
+                    mtime: root_entry_meta.timestamps.mtime,
+                    ctime: root_entry_meta.timestamps.ctime,
+                });
+                folder_name
+            } else {
+                String::new()
+            };
+
+            walk_and_pack(
+                &source_ext,
+                &root_prefix,
+                &mut zip_writer,
+                &mut state,
+                &mut on_progress,
+            )?;
+        } else if root_meta.is_file() {
+            let raw_name = source_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("file.bin");
+            let file_name = deduplicate_entry_name(raw_name, &mut used_root_names);
+            pack_single_file(
+                &source_ext,
+                &file_name,
+                &root_meta,
+                &mut zip_writer,
+                &mut state,
+                &mut on_progress,
+            )?;
+        }
+    }
 
     let (ping_pong_writer, zip_summary) = zip_writer.finish()?;
     let pp_summary = ping_pong_writer.finish()?;
@@ -203,6 +254,20 @@ where
         skipped: state.skipped,
         entries: state.entries,
     })
+}
+
+fn deduplicate_entry_name(raw: &str, used: &mut HashSet<String>) -> String {
+    if used.insert(raw.to_string()) {
+        return raw.to_string();
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{raw} ({n})");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 struct WalkState {
@@ -345,42 +410,65 @@ where
 
             walk_and_pack(&child_path, &archive_path, zip_writer, state, on_progress)?;
         } else if meta.is_file() {
-            let file = match File::open(&child_path) {
-                Ok(f) => f,
-                Err(err) if state.skip_unreadable => {
-                    state
-                        .skipped
-                        .push((child_path, format!("open failed: {err}")));
-                    continue;
-                }
-                Err(err) => return Err(ArchiveError::Io(err)),
-            };
-
-            let entry_meta = read_entry_metadata(&meta);
-            let stats = zip_writer.add_file(&archive_path, entry_meta, Some(meta.len()), file)?;
-            state.files_packed += 1;
-            state.original_bytes_read += stats.uncompressed_size;
-            state.record_entry(ArchiveEntrySummary {
-                path: archive_path.clone(),
-                is_dir: false,
-                size: stats.uncompressed_size,
-                compressed_size: stats.compressed_size,
-                mtime: entry_meta.timestamps.mtime,
-                ctime: entry_meta.timestamps.ctime,
-            });
-
-            if let Some(cb) = on_progress.as_mut() {
-                cb(PackProgress {
-                    current_entry: &archive_path,
-                    files_packed: state.files_packed,
-                    dirs_packed: state.dirs_packed,
-                    original_bytes_read: state.original_bytes_read,
-                    archive_bytes_emitted: zip_writer.bytes_written(),
-                });
-            }
+            pack_single_file(
+                &child_path,
+                &archive_path,
+                &meta,
+                zip_writer,
+                state,
+                on_progress,
+            )?;
         }
     }
 
+    Ok(())
+}
+
+fn pack_single_file<W, F>(
+    file_path: &Path,
+    archive_path: &str,
+    meta: &fs::Metadata,
+    zip_writer: &mut StreamingZip64Writer<W>,
+    state: &mut WalkState,
+    on_progress: &mut Option<F>,
+) -> Result<()>
+where
+    W: Write,
+    F: FnMut(PackProgress<'_>),
+{
+    let file = match File::open(file_path) {
+        Ok(f) => f,
+        Err(err) if state.skip_unreadable => {
+            state
+                .skipped
+                .push((file_path.to_path_buf(), format!("open failed: {err}")));
+            return Ok(());
+        }
+        Err(err) => return Err(ArchiveError::Io(err)),
+    };
+
+    let entry_meta = read_entry_metadata(meta);
+    let stats = zip_writer.add_file(archive_path, entry_meta, Some(meta.len()), file)?;
+    state.files_packed += 1;
+    state.original_bytes_read += stats.uncompressed_size;
+    state.record_entry(ArchiveEntrySummary {
+        path: archive_path.to_string(),
+        is_dir: false,
+        size: stats.uncompressed_size,
+        compressed_size: stats.compressed_size,
+        mtime: entry_meta.timestamps.mtime,
+        ctime: entry_meta.timestamps.ctime,
+    });
+
+    if let Some(cb) = on_progress.as_mut() {
+        cb(PackProgress {
+            current_entry: archive_path,
+            files_packed: state.files_packed,
+            dirs_packed: state.dirs_packed,
+            original_bytes_read: state.original_bytes_read,
+            archive_bytes_emitted: zip_writer.bytes_written(),
+        });
+    }
     Ok(())
 }
 
@@ -544,6 +632,49 @@ mod tests {
         let mut zip_file = File::open(&joined_zip).unwrap();
         let verify_joined = verify_zip64_reader(&mut zip_file).unwrap();
         assert_eq!(verify_joined.file_count, 3);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn multi_source_pack_folders_and_files_roundtrip() {
+        let root = unique_temp_dir("multi_src");
+        let f1 = root.join("Backup game 3");
+        let f2 = root.join("Backup game 4");
+        let nested_dup = root.join("sub").join("Backup game 3");
+        fs::create_dir_all(&f1).unwrap();
+        fs::create_dir_all(&f2).unwrap();
+        fs::create_dir_all(&nested_dup).unwrap();
+        fs::write(f1.join("save1.dat"), b"game-3-data").unwrap();
+        fs::write(f2.join("save2.dat"), b"game-4-data").unwrap();
+        fs::write(nested_dup.join("dup.dat"), b"dup-folder-data").unwrap();
+        let loose = root.join("readme.txt");
+        fs::write(&loose, b"loose-file").unwrap();
+
+        let seg_out = root.join("segments");
+        let sink = DiskSegmentSink::new(seg_out.clone(), "multi_backup".into()).unwrap();
+        let res = pack_sources_to_sink::<_, fn(PackProgress<'_>)>(
+            &[f1.as_path(), f2.as_path(), nested_dup.as_path(), loose.as_path()],
+            "multi_backup",
+            PackOptions::default(),
+            sink,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(res.manifest.file_count, 4);
+        assert_eq!(res.manifest.dir_count, 3);
+        let manifest_path = seg_out.join("multi_backup.manifest.json");
+        res.manifest.save_to_file(&manifest_path).unwrap();
+
+        let extracted = root.join("out");
+        let (mut reader, _) = SegmentedReader::from_manifest(&manifest_path, true).unwrap();
+        let rep = extract_zip64_reader(&mut reader, &extracted).unwrap();
+        assert_eq!(rep.files_extracted, 4);
+        assert_eq!(fs::read(extracted.join("Backup game 3").join("save1.dat")).unwrap(), b"game-3-data");
+        assert_eq!(fs::read(extracted.join("Backup game 4").join("save2.dat")).unwrap(), b"game-4-data");
+        assert_eq!(fs::read(extracted.join("Backup game 3 (2)").join("dup.dat")).unwrap(), b"dup-folder-data");
+        assert_eq!(fs::read(extracted.join("readme.txt")).unwrap(), b"loose-file");
 
         let _ = fs::remove_dir_all(&root);
     }

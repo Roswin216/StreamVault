@@ -3,7 +3,7 @@ use core_archive::crypto::{encrypt_svef_stream, SegmentCrypto};
 use core_archive::extract::{extract_zip64_reader, SegmentedReader};
 use core_archive::manifest::to_hex_lower;
 use core_archive::pingpong::DiskSegmentSink;
-use core_archive::{pack_directory_to_sink, PackOptions, PackProgress};
+use core_archive::{pack_sources_to_sink, PackOptions, PackProgress};
 use core_catalog::models::{DriveNode, NodeKind, RemoteSegment, UploadCheckpoint, VaultKind};
 use core_catalog::{unix_now, CatalogStore};
 use core_telegram::transfer::{
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Instant, UNIX_EPOCH};
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, Notify, Semaphore};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
@@ -95,7 +95,10 @@ pub struct JobInfo {
 pub struct StartBackupRequest {
     pub vault_id: String,
     pub parent_id: Option<String>,
+    #[serde(default)]
     pub source_path: String,
+    #[serde(default)]
+    pub source_paths: Vec<String>,
     pub archive_name: String,
     #[serde(default = "default_seg_mb")]
     pub segment_mb: usize,
@@ -156,6 +159,7 @@ struct JobEntry {
 pub struct JobManager {
     jobs: Arc<RwLock<HashMap<String, JobEntry>>>,
     tx: broadcast::Sender<JobInfo>,
+    backup_semaphore: Arc<Semaphore>,
 }
 
 impl Default for JobManager {
@@ -170,6 +174,7 @@ impl JobManager {
         Self {
             jobs: Arc::new(RwLock::new(HashMap::new())),
             tx,
+            backup_semaphore: Arc::new(Semaphore::new(1)),
         }
     }
 
@@ -865,10 +870,33 @@ impl JobManager {
         req: StartBackupRequest,
     ) -> std::result::Result<JobInfo, String> {
         let vault = catalog.get_vault(&req.vault_id).map_err(|e| e.to_string())?;
-        let source_path = PathBuf::from(&req.source_path);
-        if !source_path.is_dir() {
-            return Err(format!("Source folder does not exist: {}", req.source_path));
+        let raw_sources: Vec<String> = if !req.source_paths.is_empty() {
+            req.source_paths.clone()
+        } else if !req.source_path.trim().is_empty() {
+            vec![req.source_path.clone()]
+        } else {
+            return Err("Please select at least one source file or folder".into());
+        };
+        let mut source_paths = Vec::with_capacity(raw_sources.len());
+        for raw in &raw_sources {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let p = PathBuf::from(trimmed);
+            if !p.exists() {
+                return Err(format!("Source path does not exist: {trimmed}"));
+            }
+            source_paths.push(p);
         }
+        if source_paths.is_empty() {
+            return Err("Please select at least one source file or folder".into());
+        }
+        let primary_source_str = source_paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" | ");
 
         let policy = match req.codec.to_lowercase().as_str() {
             "store" => CodecPolicy::Store,
@@ -884,7 +912,7 @@ impl JobManager {
         let job_key = to_hex_lower(&Sha256::digest(
             format!(
                 "{}|{}|{}|{}|{}",
-                vault.id, req.source_path, req.archive_name, segment_size, encrypted
+                vault.id, primary_source_str, req.archive_name, segment_size, encrypted
             )
             .as_bytes(),
         ));
@@ -970,7 +998,7 @@ impl JobManager {
                 job_key: job_key.clone(),
                 vault_id: vault.id.clone(),
                 archive_name: req.archive_name.clone(),
-                source_path: req.source_path.clone(),
+                source_path: primary_source_str.clone(),
                 segment_size,
                 updated_at: unix_now(),
                 uploaded_segments: HashMap::new(),
@@ -979,7 +1007,7 @@ impl JobManager {
                 level: req.level.clamp(1, 9),
                 encrypted,
                 encryption_meta: encryption_meta_override.clone(),
-                passphrase_verifier: prepared_verifier,
+                passphrase_verifier: prepared_verifier.clone(),
                 total_source_bytes: pre_total_bytes,
                 total_source_files: pre_total_files,
             });
@@ -995,8 +1023,8 @@ impl JobManager {
             title: format!("Backup {}", req.archive_name),
             vault_id: vault.id.clone(),
             state: JobState::Running,
-            stage: "scanning".into(),
-            phase: "Đang quét tổng dung lượng thư mục nguồn...".into(),
+            stage: "queued".into(),
+            phase: "Đang chuẩn bị hàng đợi nén RAM...".into(),
             current_entry: String::new(),
             files_processed: 0,
             files_total: pre_total_files,
@@ -1029,19 +1057,73 @@ impl JobManager {
 
         let manager = self.clone();
         let rt_handle = tokio::runtime::Handle::current();
+        let backup_sem = Arc::clone(&self.backup_semaphore);
 
         let job_id_task = job_id.clone();
         let handle = tokio::spawn(async move {
+            // Serialize Ping-Pong RAM ZIP64 backups so queueing multiple dropped folders never OOMs.
+            let _backup_permit = match Arc::clone(&backup_sem).try_acquire_owned() {
+                Ok(p) => p,
+                Err(_) => {
+                    manager.update(&job_id_task, |j| {
+                        j.stage = "queued".into();
+                        j.phase = "Đang xếp hàng chờ lượt nén RAM (Ping-Pong)...".into();
+                    });
+                    tokio::select! {
+                        biased;
+                        _ = cancel_notify.notified() => {
+                            manager.update(&job_id_task, |j| {
+                                j.state = JobState::Cancelled;
+                                j.stage = "cancelled".into();
+                                j.phase = "Đã hủy trong hàng đợi".into();
+                                j.finished_at = Some(unix_now());
+                            });
+                            return;
+                        }
+                        res = Arc::clone(&backup_sem).acquire_owned() => match res {
+                            Ok(p) => p,
+                            Err(_) => return,
+                        }
+                    }
+                }
+            };
+
+            if cancel.load(Ordering::Relaxed) {
+                manager.update(&job_id_task, |j| {
+                    j.state = JobState::Cancelled;
+                    j.stage = "cancelled".into();
+                    j.phase = "Đã hủy".into();
+                    j.finished_at = Some(unix_now());
+                });
+                return;
+            }
+
+            manager.update(&job_id_task, |j| {
+                j.stage = "scanning".into();
+                j.phase = "Đang quét tổng dung lượng thư mục nguồn...".into();
+            });
+
             // Step 1: Fast cancellable metadata pre-scan so progress %, total bytes, files, and ETA are 100% accurate!
-            let scan_path = source_path.clone();
+            let scan_paths = source_paths.clone();
             let scan_cancel = Arc::clone(&cancel);
             let scan_mgr = manager.clone();
             let scan_jid = job_id_task.clone();
             let scan_res = tokio::task::spawn_blocking(move || {
                 let mut total_bytes = 0u64;
                 let mut total_files = 0u64;
-                let mut total_dirs = 1u64;
-                let mut stack = vec![scan_path];
+                let mut total_dirs = 0u64;
+                let mut stack: Vec<PathBuf> = Vec::new();
+                for sp in scan_paths {
+                    if let Ok(meta) = fs::symlink_metadata(&sp) {
+                        if meta.is_dir() {
+                            total_dirs += 1;
+                            stack.push(sp);
+                        } else if meta.is_file() {
+                            total_files += 1;
+                            total_bytes = total_bytes.saturating_add(meta.len());
+                        }
+                    }
+                }
                 let mut last_tick = Instant::now();
                 while let Some(dir) = stack.pop() {
                     if scan_cancel.load(Ordering::Relaxed) {
@@ -1126,7 +1208,7 @@ impl JobManager {
                     job_key: job_key.clone(),
                     vault_id: vault.id.clone(),
                     archive_name: req.archive_name.clone(),
-                    source_path: req.source_path.clone(),
+                    source_path: primary_source_str.clone(),
                     segment_size,
                     updated_at: unix_now(),
                     uploaded_segments: HashMap::new(),
@@ -1135,7 +1217,7 @@ impl JobManager {
                     level: req.level.clamp(1, 9),
                     encrypted,
                     encryption_meta: encryption_meta_override.clone(),
-                    passphrase_verifier: None,
+                    passphrase_verifier: prepared_verifier,
                     total_source_bytes: scanned_bytes,
                     total_source_files: scanned_files,
                 });
@@ -1160,7 +1242,7 @@ impl JobManager {
             let catalog_blocking = catalog.clone();
             let vault_clone = vault.clone();
             let archive_name = req.archive_name.clone();
-            let source_str = req.source_path.clone();
+            let source_str = primary_source_str.clone();
             let pass = req.encryption_passphrase.clone();
             let cancel_blocking = Arc::clone(&cancel);
             let cancel_notify_blocking = Arc::clone(&cancel_notify);
@@ -1172,7 +1254,10 @@ impl JobManager {
             let upload_started_at: Arc<std::sync::Mutex<Option<Instant>>> =
                 Arc::new(std::sync::Mutex::new(None));
 
+            let pack_sources = source_paths.clone();
             let pack_res = tokio::task::spawn_blocking(move || {
+                let source_refs: Vec<&std::path::Path> =
+                    pack_sources.iter().map(PathBuf::as_path).collect();
                 let options = PackOptions {
                     segment_size,
                     codec: SmartCodec {
@@ -1351,8 +1436,8 @@ impl JobManager {
                         })),
                     });
 
-                    pack_directory_to_sink(
-                        &source_path,
+                    pack_sources_to_sink(
+                        &source_refs,
                         &archive_name,
                         options,
                         sink,
@@ -1380,8 +1465,8 @@ impl JobManager {
                                 j.phase = format!("Đã ghi mảnh #{idx:03} xuống ổ cục bộ");
                             });
                         });
-                    let res = pack_directory_to_sink(
-                        &source_path,
+                    let res = pack_sources_to_sink(
+                        &source_refs,
                         &archive_name,
                         options,
                         sink,
@@ -1463,7 +1548,7 @@ impl JobManager {
                         trashed_at: None,
                         segments,
                         archive_manifest: Some(pack.manifest.clone()),
-                        source_path: Some(req.source_path),
+                        source_path: Some(primary_source_str),
                     };
                     let _ = catalog.upsert_node(node);
                     let _ = catalog.save_archive_entries(&node_id, &pack.entries);

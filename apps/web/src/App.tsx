@@ -39,6 +39,7 @@ import { AuthModal } from './components/AuthModal'
 import { BackupModal, RestoreModal } from './components/BackupRestoreModals'
 import { FileContextMenu } from './components/ContextMenu'
 import { DirectUploadModal } from './components/DirectUploadModal'
+import { DropUploadModal } from './components/DropUploadModal'
 import { DriveFileIcon, GooglePlusSvg } from './components/FileIcons'
 import {
   computeJobMetrics,
@@ -58,6 +59,7 @@ import type {
   CheckpointSummary,
   DriveNode,
   DriveStats,
+  DroppedPathInfo,
   JobInfo,
   SearchHit,
   SettingsPatch,
@@ -153,10 +155,34 @@ export default function App() {
   const [syncing, setSyncing] = useState(false)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: DriveNode } | null>(null)
 
-  // Drag & Drop (Google Drive folders + breadcrumbs + sidebar Starred/Trash + OS drop upload)
+  // Drag & Drop (pointer-based internal drag + native desktop OS drop + browser fallback)
   const [dragNodeId, setDragNodeId] = useState<string | null>(null)
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
+  const [dragGhostPos, setDragGhostPos] = useState<{ x: number; y: number } | null>(null)
   const [osDropActive, setOsDropActive] = useState(false)
+  const [osDragPreview, setOsDragPreview] = useState<DroppedPathInfo[]>([])
+  const [droppedItems, setDroppedItems] = useState<DroppedPathInfo[]>([])
+  const [dropModalOpen, setDropModalOpen] = useState(false)
+
+  const dragPointerRef = useRef<{
+    nodeId: string
+    startX: number
+    startY: number
+    active: boolean
+  } | null>(null)
+  const dropTargetRef = useRef<string | null>(null)
+  const suppressClickRef = useRef(false)
+  const dragActionsRef = useRef<{
+    nodes: DriveNode[]
+    move: (nodeId: string, destFolderId: string | null) => Promise<void>
+    star: (node: DriveNode) => Promise<void>
+    trash: (node: DriveNode, trashed: boolean) => Promise<void>
+  }>({
+    nodes: [],
+    move: async () => {},
+    star: async () => {},
+    trash: async () => {},
+  })
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -413,6 +439,139 @@ export default function App() {
     }
   }
 
+  dragActionsRef.current = {
+    nodes,
+    move: handleMoveNode,
+    star: handleToggleStar,
+    trash: handleTrash,
+  }
+
+  const startNodePointerDrag = (e: React.PointerEvent, nodeId: string) => {
+    if (navView === 'trash' || e.button !== 0) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('button, a, input, select, textarea')) return
+    dragPointerRef.current = {
+      nodeId,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+    }
+  }
+
+  useEffect(() => {
+    const isValidTarget = (target: string | null, draggedId: string): boolean => {
+      if (!target) return false
+      if (target === `folder:${draggedId}`) return false
+      return true
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      const st = dragPointerRef.current
+      if (!st) return
+      if (!st.active) {
+        if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) < 6) return
+        st.active = true
+        setDragNodeId(st.nodeId)
+        window.getSelection()?.removeAllRanges()
+      }
+      setDragGhostPos({ x: e.clientX, y: e.clientY })
+      const hit = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest('[data-sv-drop-target]') as HTMLElement | null
+      const attr = hit?.getAttribute('data-sv-drop-target') ?? null
+      const valid = isValidTarget(attr, st.nodeId) ? attr : null
+      if (dropTargetRef.current !== valid) {
+        dropTargetRef.current = valid
+        setDropTargetId(valid)
+      }
+    }
+
+    const onPointerUp = () => {
+      const st = dragPointerRef.current
+      if (!st) return
+      const target = dropTargetRef.current
+      dragPointerRef.current = null
+      dropTargetRef.current = null
+      setDragNodeId(null)
+      setDropTargetId(null)
+      setDragGhostPos(null)
+
+      if (!st.active) return
+      suppressClickRef.current = true
+      window.setTimeout(() => {
+        suppressClickRef.current = false
+      }, 0)
+
+      if (!target) return
+      const actions = dragActionsRef.current
+      const dragged = actions.nodes.find((n) => n.id === st.nodeId)
+      if (target === '__ROOT__' || target === 'nav:browse') {
+        void actions.move(st.nodeId, null)
+      } else if (target === 'nav:starred' && dragged && !dragged.starred) {
+        void actions.star(dragged)
+      } else if (target === 'nav:trash' && dragged) {
+        void actions.trash(dragged, true)
+      } else if (target.startsWith('folder:')) {
+        const destId = target.slice('folder:'.length)
+        if (destId && destId !== st.nodeId) {
+          void actions.move(st.nodeId, destId)
+        }
+      }
+    }
+
+    const onPointerCancel = () => {
+      dragPointerRef.current = null
+      dropTargetRef.current = null
+      setDragNodeId(null)
+      setDropTargetId(null)
+      setDragGhostPos(null)
+    }
+
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
+    }
+  }, [])
+
+  // Native Windows Explorer drag-and-drop bridge (from StreamVault.exe wry drag_drop_handler)
+  useEffect(() => {
+    const onEnter = (evt: Event) => {
+      const items = (evt as CustomEvent<{ items?: DroppedPathInfo[] }>).detail?.items ?? []
+      setOsDragPreview(items)
+      setOsDropActive(true)
+    }
+    const onOver = () => {
+      setOsDropActive(true)
+    }
+    const onLeave = () => {
+      setOsDropActive(false)
+      setOsDragPreview([])
+    }
+    const onDrop = (evt: Event) => {
+      setOsDropActive(false)
+      setOsDragPreview([])
+      const items = (evt as CustomEvent<{ items?: DroppedPathInfo[] }>).detail?.items ?? []
+      if (items.length === 0) return
+      setDroppedItems(items)
+      setDropModalOpen(true)
+    }
+
+    window.addEventListener('sv-os-drag-enter', onEnter)
+    window.addEventListener('sv-os-drag-over', onOver)
+    window.addEventListener('sv-os-drag-leave', onLeave)
+    window.addEventListener('sv-os-drop', onDrop)
+    return () => {
+      window.removeEventListener('sv-os-drag-enter', onEnter)
+      window.removeEventListener('sv-os-drag-over', onOver)
+      window.removeEventListener('sv-os-drag-leave', onLeave)
+      window.removeEventListener('sv-os-drop', onDrop)
+    }
+  }, [])
+
   const handleDeleteForever = async (node: DriveNode) => {
     if (!window.confirm(`${t.deleteForever}: "${node.name}"?`)) return
     try {
@@ -537,9 +696,16 @@ export default function App() {
     [settings.app_icon]
   )
 
+  const draggedNodeName = useMemo(
+    () => (dragNodeId ? nodes.find((n) => n.id === dragNodeId)?.name ?? '' : ''),
+    [dragNodeId, nodes]
+  )
+
   return (
     <div
-      className="flex h-screen flex-col overflow-hidden bg-background text-foreground"
+      className={`flex h-screen flex-col overflow-hidden bg-background text-foreground ${
+        dragNodeId ? 'select-none' : ''
+      }`}
       onClick={() => {
         if (newMenuOpen) setNewMenuOpen(false)
         if (accountMenuOpen) setAccountMenuOpen(false)
@@ -858,30 +1024,11 @@ export default function App() {
               return (
                 <button
                   key={item.id}
+                  data-sv-drop-target={item.dropAction ? `nav:${item.id}` : undefined}
                   onClick={() => {
                     setNavView(item.id)
                     setSearchQuery('')
                     if (item.id !== 'browse') setCurrentParentId(null)
-                  }}
-                  onDragOver={(e) => {
-                    if (dragNodeId && item.dropAction) {
-                      e.preventDefault()
-                      setDropTargetId(`nav:${item.id}`)
-                    }
-                  }}
-                  onDragLeave={() => {
-                    if (dropTargetId === `nav:${item.id}`) setDropTargetId(null)
-                  }}
-                  onDrop={(e) => {
-                    if (!dragNodeId || !item.dropAction) return
-                    e.preventDefault()
-                    const dragged = nodes.find((n) => n.id === dragNodeId)
-                    if (item.dropAction === 'root') void handleMoveNode(dragNodeId, null)
-                    else if (item.dropAction === 'star' && dragged && !dragged.starred)
-                      void handleToggleStar(dragged)
-                    else if (item.dropAction === 'trash' && dragged) void handleTrash(dragged, true)
-                    setDragNodeId(null)
-                    setDropTargetId(null)
                   }}
                   className={`flex h-9 w-full items-center gap-3.5 rounded-full px-4 text-[13.5px] transition ${
                     dropOver
@@ -1034,18 +1181,56 @@ export default function App() {
             if (e.currentTarget === e.target) setOsDropActive(false)
           }}
           onDrop={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setOsDropActive(false)
+            setOsDragPreview([])
+            // In browser mode (outside StreamVault.exe), detect folder drops gracefully
+            const dtItems = Array.from(e.dataTransfer.items ?? [])
+            const hasDirectory = dtItems.some((item) => {
+              const entry = (
+                item as DataTransferItem & {
+                  webkitGetAsEntry?: () => { isDirectory?: boolean } | null
+                }
+              ).webkitGetAsEntry?.()
+              return Boolean(entry?.isDirectory)
+            })
+            if (hasDirectory) {
+              notify(
+                lang === 'vi'
+                  ? 'Trình duyệt không hỗ trợ đọc thư mục khi kéo thả. Hãy mở StreamVault.exe hoặc bấm "+ Tạo mới" → Backup ZIP64 / Tải trực tiếp.'
+                  : 'Browser mode cannot read dropped folders. Use StreamVault.exe or "+ New" → Backup ZIP64 / Direct Upload.',
+                true
+              )
+              return
+            }
             if (e.dataTransfer.files?.length > 0) {
-              e.preventDefault()
-              setOsDropActive(false)
               void handleUploadFiles(e.dataTransfer.files)
             }
           }}
         >
-          {/* OS File Drop Overlay */}
+          {/* OS File / Folder Drop Overlay */}
           {osDropActive && (
-            <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-surface/92">
-              <Upload className="mb-2 h-9 w-9 text-primary" />
-              <div className="text-sm font-medium text-foreground">{t.dropToUpload}</div>
+            <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-surface/92 px-6 text-center backdrop-blur-sm">
+              <Upload className="mb-2.5 h-10 w-10 text-primary" />
+              <div className="text-[15px] font-medium text-foreground">
+                {osDragPreview.length > 0
+                  ? lang === 'vi'
+                    ? `Thả ${osDragPreview.length} mục vào StreamVault`
+                    : `Drop ${osDragPreview.length} item(s) into StreamVault`
+                  : t.dropToUpload}
+              </div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {osDragPreview.length > 0
+                  ? osDragPreview
+                      .slice(0, 3)
+                      .map((i) => i.name)
+                      .join(', ') +
+                    (osDragPreview.length > 3 ? ` (+${osDragPreview.length - 3})` : '')
+                  : lang === 'vi'
+                    ? 'Hỗ trợ kéo thả cả thư mục (ZIP64 nén RAM hoặc tải trực tiếp)'
+                    : 'Supports folders (Zero-Disk ZIP64 or Direct Upload)'}
+              </div>
             </div>
           )}
 
@@ -1069,20 +1254,8 @@ export default function App() {
               ) : (
                 <>
                   <button
+                    data-sv-drop-target="__ROOT__"
                     onClick={() => setCurrentParentId(null)}
-                    onDragOver={(e) => {
-                      if (dragNodeId) {
-                        e.preventDefault()
-                        setDropTargetId('__ROOT__')
-                      }
-                    }}
-                    onDragLeave={() => setDropTargetId(null)}
-                    onDrop={(e) => {
-                      e.preventDefault()
-                      if (dragNodeId) void handleMoveNode(dragNodeId, null)
-                      setDragNodeId(null)
-                      setDropTargetId(null)
-                    }}
                     className={`rounded-full px-3 py-1 transition ${
                       dropTargetId === '__ROOT__'
                         ? 'bg-accent text-accent-foreground ring-2 ring-primary'
@@ -1095,23 +1268,10 @@ export default function App() {
                     <div key={b.id} className="flex items-center gap-0.5">
                       <ChevronRight className="h-4 w-4 text-muted-foreground" />
                       <button
+                        data-sv-drop-target={`folder:${b.id}`}
                         onClick={() => setCurrentParentId(b.id)}
-                        onDragOver={(e) => {
-                          if (dragNodeId && dragNodeId !== b.id) {
-                            e.preventDefault()
-                            setDropTargetId(b.id)
-                          }
-                        }}
-                        onDragLeave={() => setDropTargetId(null)}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          if (dragNodeId && dragNodeId !== b.id)
-                            void handleMoveNode(dragNodeId, b.id)
-                          setDragNodeId(null)
-                          setDropTargetId(null)
-                        }}
                         className={`rounded-full px-3 py-1 transition ${
-                          dropTargetId === b.id
+                          dropTargetId === `folder:${b.id}`
                             ? 'bg-accent text-accent-foreground ring-2 ring-primary'
                             : 'hover:bg-hover'
                         }`}
@@ -1258,10 +1418,14 @@ export default function App() {
                       const m = computeJobMetrics(job)
                       const eta = job.state === 'running' ? formatEta(job.eta_seconds, lang) : null
                       const stageBadge =
-                        job.stage === 'scanning'
+                        job.stage === 'queued'
                           ? lang === 'vi'
-                            ? 'Đang quét'
-                            : 'Scanning'
+                            ? 'Đang xếp hàng'
+                            : 'Queued'
+                          : job.stage === 'scanning'
+                            ? lang === 'vi'
+                              ? 'Đang quét'
+                              : 'Scanning'
                           : job.stage === 'uploading'
                             ? lang === 'vi'
                               ? 'Đang tải lên Telegram'
@@ -1717,35 +1881,17 @@ export default function App() {
                 <tbody className="divide-y divide-border">
                   {sortedNodes.map((node) => {
                     const isSelected = selectedNode?.id === node.id
-                    const isDrop = dropTargetId === node.id && node.kind === 'folder'
+                    const isDrop = dropTargetId === `folder:${node.id}` && node.kind === 'folder'
                     const matched = searchHits?.find((h) => h.node.id === node.id)?.matched_entries
                     return (
                       <tr
                         key={node.id}
-                        draggable={navView !== 'trash'}
-                        onDragStart={() => setDragNodeId(node.id)}
-                        onDragEnd={() => {
-                          setDragNodeId(null)
-                          setDropTargetId(null)
+                        data-sv-drop-target={node.kind === 'folder' ? `folder:${node.id}` : undefined}
+                        onPointerDown={(e) => startNodePointerDrag(e, node.id)}
+                        onClick={() => {
+                          if (suppressClickRef.current) return
+                          setSelectedNode(node)
                         }}
-                        onDragOver={(e) => {
-                          if (dragNodeId && dragNodeId !== node.id && node.kind === 'folder') {
-                            e.preventDefault()
-                            setDropTargetId(node.id)
-                          }
-                        }}
-                        onDragLeave={() => {
-                          if (dropTargetId === node.id) setDropTargetId(null)
-                        }}
-                        onDrop={(e) => {
-                          if (dragNodeId && dragNodeId !== node.id && node.kind === 'folder') {
-                            e.preventDefault()
-                            void handleMoveNode(dragNodeId, node.id)
-                            setDragNodeId(null)
-                            setDropTargetId(null)
-                          }
-                        }}
-                        onClick={() => setSelectedNode(node)}
                         onDoubleClick={() => openNode(node)}
                         onContextMenu={(e) => {
                           e.preventDefault()
@@ -1829,34 +1975,16 @@ export default function App() {
                     >
                       {folderItems.map((node) => {
                         const isSelected = selectedNode?.id === node.id
-                        const isDrop = dropTargetId === node.id
+                        const isDrop = dropTargetId === `folder:${node.id}`
                         return (
                           <div
                             key={node.id}
-                            draggable={navView !== 'trash'}
-                            onDragStart={() => setDragNodeId(node.id)}
-                            onDragEnd={() => {
-                              setDragNodeId(null)
-                              setDropTargetId(null)
+                            data-sv-drop-target={`folder:${node.id}`}
+                            onPointerDown={(e) => startNodePointerDrag(e, node.id)}
+                            onClick={() => {
+                              if (suppressClickRef.current) return
+                              setSelectedNode(node)
                             }}
-                            onDragOver={(e) => {
-                              if (dragNodeId && dragNodeId !== node.id) {
-                                e.preventDefault()
-                                setDropTargetId(node.id)
-                              }
-                            }}
-                            onDragLeave={() => {
-                              if (dropTargetId === node.id) setDropTargetId(null)
-                            }}
-                            onDrop={(e) => {
-                              if (dragNodeId && dragNodeId !== node.id) {
-                                e.preventDefault()
-                                void handleMoveNode(dragNodeId, node.id)
-                                setDragNodeId(null)
-                                setDropTargetId(null)
-                              }
-                            }}
-                            onClick={() => setSelectedNode(node)}
                             onDoubleClick={() => openNode(node)}
                             onContextMenu={(e) => {
                               e.preventDefault()
@@ -1910,13 +2038,11 @@ export default function App() {
                         return (
                           <div
                             key={node.id}
-                            draggable={navView !== 'trash'}
-                            onDragStart={() => setDragNodeId(node.id)}
-                            onDragEnd={() => {
-                              setDragNodeId(null)
-                              setDropTargetId(null)
+                            onPointerDown={(e) => startNodePointerDrag(e, node.id)}
+                            onClick={() => {
+                              if (suppressClickRef.current) return
+                              setSelectedNode(node)
                             }}
-                            onClick={() => setSelectedNode(node)}
                             onDoubleClick={() => openNode(node)}
                             onContextMenu={(e) => {
                               e.preventDefault()
@@ -2058,6 +2184,38 @@ export default function App() {
         onClose={() => setVaultModalOpen(false)}
       />
 
+      <DropUploadModal
+        open={dropModalOpen}
+        lang={lang}
+        items={droppedItems}
+        vaults={status?.vaults ?? []}
+        targetVaultId={activeVaultId || status?.vaults[0]?.id || ''}
+        targetParentId={navView === 'browse' ? currentParentId : null}
+        targetFolderName={
+          navView === 'browse' && breadcrumbs.length > 0
+            ? `${activeVault?.name ?? t.myVault} / ${breadcrumbs.map((b) => b.name).join(' / ')}`
+            : activeVault?.name ?? t.myVault
+        }
+        settings={settings}
+        onJobsStarted={(started) => {
+          setDrawerDismissed(false)
+          setJobs((prev) => {
+            const seen = new Set(prev.map((p) => p.id))
+            const fresh = started.filter((j) => !seen.has(j.id))
+            return [...fresh, ...prev].slice(0, 25)
+          })
+          notify(
+            lang === 'vi'
+              ? `Đã bắt đầu ${started.length} tác vụ tải lên`
+              : `Started ${started.length} upload job(s)`
+          )
+        }}
+        onClose={() => {
+          setDropModalOpen(false)
+          setDroppedItems([])
+        }}
+      />
+
       <DirectUploadModal
         open={directUploadOpen}
         lang={lang}
@@ -2180,6 +2338,16 @@ export default function App() {
               {lang === 'vi' ? 'Mở khóa' : 'Unlock'}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Floating pointer-drag indicator */}
+      {dragNodeId && dragGhostPos && draggedNodeName && (
+        <div
+          className="pointer-events-none fixed z-50 flex max-w-60 items-center gap-2 rounded-full border border-primary/40 bg-popover px-3.5 py-1.5 text-xs font-medium text-foreground shadow-xl"
+          style={{ left: dragGhostPos.x + 14, top: dragGhostPos.y + 14 }}
+        >
+          <span className="truncate">{draggedNodeName}</span>
         </div>
       )}
 
