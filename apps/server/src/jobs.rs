@@ -1433,6 +1433,16 @@ impl JobManager {
                                     );
                                 });
                             }
+                            SegmentUploadEvent::FloodWait { secs } => {
+                                mgr_ev.update(&jid_ev, |j| {
+                                    j.stage = "uploading".into();
+                                    j.phase = format!(
+                                        "⏳ Telegram FLOOD_WAIT — tạm dừng {secs}s (rate limit), tự động tiếp tục..."
+                                    );
+                                    // Reset upload speed display during wait so user sees 0 not stale value
+                                    j.upload_speed_bps = 0;
+                                });
+                            }
                         })),
                     });
 

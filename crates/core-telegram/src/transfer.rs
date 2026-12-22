@@ -56,6 +56,10 @@ pub enum SegmentUploadEvent {
         bytes: u64,
         sha256: String,
     },
+    /// Telegram returned `FLOOD_WAIT`; sleeping for `secs` seconds before retry.
+    FloodWait {
+        secs: u64,
+    },
 }
 
 fn is_cancelled(cancel: &Option<Arc<AtomicBool>>) -> bool {
@@ -139,6 +143,18 @@ pub async fn invoke_with_retry_notified<R: tl::RemoteCall>(
     cancel: &Option<Arc<AtomicBool>>,
     cancel_notify: &Option<Arc<Notify>>,
 ) -> Result<R::Return> {
+    invoke_with_retry_full(client, request, cancel, cancel_notify, &None).await
+}
+
+/// Full variant of [`invoke_with_retry_notified`] that also calls `on_flood(wait_secs)` whenever
+/// a `FLOOD_WAIT` or `SLOWMODE_WAIT` is encountered, so callers can surface it in the UI.
+pub async fn invoke_with_retry_full<R: tl::RemoteCall>(
+    client: &Client,
+    request: &R,
+    cancel: &Option<Arc<AtomicBool>>,
+    cancel_notify: &Option<Arc<Notify>>,
+    on_flood: &Option<Arc<dyn Fn(u64) + Send + Sync>>,
+) -> Result<R::Return> {
     let mut attempt = 0usize;
     loop {
         if is_cancelled(cancel) {
@@ -159,6 +175,9 @@ pub async fn invoke_with_retry_notified<R: tl::RemoteCall>(
                     "Telegram {} — sleeping {}s before retry",
                     rpc.name, wait_secs
                 );
+                if let Some(cb) = on_flood.as_ref() {
+                    cb(wait_secs);
+                }
                 sleep_cancellable(Duration::from_secs(wait_secs), cancel, cancel_notify).await?;
             }
             Err(InvocationError::Rpc(rpc)) if is_non_retryable_rpc(&rpc.name) => {
@@ -187,6 +206,7 @@ async fn send_message_with_retry(
     uploaded: &Uploaded,
     cancel: &Option<Arc<AtomicBool>>,
     cancel_notify: &Option<Arc<Notify>>,
+    on_flood: &Option<Arc<dyn Fn(u64) + Send + Sync>>,
 ) -> Result<i32> {
     let mut attempt = 0usize;
     loop {
@@ -208,6 +228,13 @@ async fn send_message_with_retry(
                 if rpc.name == "FLOOD_WAIT" || rpc.name == "SLOWMODE_WAIT" =>
             {
                 let wait_secs = u64::from(rpc.value.unwrap_or(5)) + 1;
+                warn!(
+                    "Telegram {} on send_message — sleeping {}s before retry",
+                    rpc.name, wait_secs
+                );
+                if let Some(cb) = on_flood.as_ref() {
+                    cb(wait_secs);
+                }
                 sleep_cancellable(Duration::from_secs(wait_secs), cancel, cancel_notify).await?;
             }
             Err(InvocationError::Rpc(rpc)) if is_non_retryable_rpc(&rpc.name) => {
@@ -928,6 +955,12 @@ impl SegmentSink for TelegramSegmentSink {
         let cancel = self.cfg.cancel.clone();
         let cancel_notify = self.cfg.cancel_notify.clone();
         let on_event = self.cfg.on_event.clone();
+        // Build FLOOD_WAIT callback: emits FloodWait event so the UI can show a countdown.
+        let on_flood_event = on_event.clone();
+        let on_flood: Option<Arc<dyn Fn(u64) + Send + Sync>> =
+            on_flood_event.map(|cb| -> Arc<dyn Fn(u64) + Send + Sync> {
+                Arc::new(move |secs| cb(SegmentUploadEvent::FloodWait { secs }))
+            });
         let caption = if self.cfg.encrypted {
             let cipher_sha = to_hex_lower(&Sha256::digest(data));
             format!("[SV-E2EE-V1] seg:{index}\nsha256:{cipher_sha}")
@@ -968,6 +1001,7 @@ impl SegmentSink for TelegramSegmentSink {
                     &uploaded,
                     &cancel,
                     &cancel_notify,
+                    &on_flood,
                 )
                 .await
             })
