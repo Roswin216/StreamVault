@@ -1013,6 +1013,14 @@ impl JobManager {
             });
         }
 
+        let cp_uploaded_bytes = existing_cp_snap
+            .as_ref()
+            .map(|c| c.uploaded_bytes())
+            .unwrap_or(0);
+        let cp_segments_completed = existing_cp_snap
+            .as_ref()
+            .map(|c| c.uploaded_segments.len() as u32)
+            .unwrap_or(0);
         let job_id = Uuid::new_v4().to_string();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_notify = Arc::new(Notify::new());
@@ -1032,10 +1040,10 @@ impl JobManager {
             dirs_total: 0,
             bytes_processed: 0,
             bytes_total: pre_total_bytes,
-            bytes_uploaded: 0,
+            bytes_uploaded: cp_uploaded_bytes,
             archive_bytes: 0,
             current_segment: 0,
-            segments_completed: 0,
+            segments_completed: cp_segments_completed,
             total_segments: if pre_total_bytes > 0 {
                 (pre_total_bytes.div_ceil(segment_size as u64)).max(1) as usize
             } else {
