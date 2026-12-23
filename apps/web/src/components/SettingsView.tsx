@@ -261,6 +261,7 @@ export function SettingsView({
     light: isVi ? 'Sáng (Light)' : 'Light',
     dark: isVi ? 'Tối (Google Dark)' : 'Dark',
     amoled: isVi ? 'Đen tuyền (AMOLED)' : 'Pure Black (AMOLED)',
+    mica: isVi ? 'Mica (blur Windows)' : 'Mica (Windows blur)',
   }
 
   return (
@@ -457,7 +458,7 @@ export function SettingsView({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {(['system', 'light', 'dark', 'amoled'] as ThemeModeId[]).map((m) => (
+                  {(['system', 'light', 'dark', 'amoled', 'mica'] as ThemeModeId[]).map((m) => (
                     <button
                       key={m}
                       type="button"

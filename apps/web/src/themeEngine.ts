@@ -230,9 +230,10 @@ export function applyAppearanceToDocument(settings: Pick<
   const resolvedMode =
     settings.theme_mode === 'system' ? (prefersDark ? 'dark' : 'light') : settings.theme_mode
 
-  root.classList.remove('dark', 'amoled', 'liquid-glass', 'compact-layout')
+  root.classList.remove('dark', 'amoled', 'liquid-glass', 'compact-layout', 'mica')
   if (resolvedMode === 'dark') root.classList.add('dark')
   if (resolvedMode === 'amoled') root.classList.add('amoled')
+  if (resolvedMode === 'mica') root.classList.add('mica')
   if (settings.liquid_glass) root.classList.add('liquid-glass')
   if (settings.compact_layout) root.classList.add('compact-layout')
 

@@ -145,3 +145,19 @@
   padding-top: 0.35rem;
   padding-bottom: 0.35rem;
 }
+
+/* Mica: Windows-style acrylic blur on root (e:\\background\\Background Mica config: light rgba(255,255,255,0.78), dark rgba(0,0,0,0.47)) */
+.mica,
+.mica body {
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  backdrop-filter: blur(24px) saturate(130%);
+  -webkit-backdrop-filter: blur(24px) saturate(130%);
+}
+.mica.dark,
+.mica.amoled,
+.mica.dark body,
+.mica.amoled body {
+  background: color-mix(in srgb, var(--background) 55%, transparent);
+  backdrop-filter: blur(32px) saturate(120%);
+  -webkit-backdrop-filter: blur(32px) saturate(120%);
+}

@@ -342,7 +342,7 @@ export type ThemeColorId =
   | 'brown'
 
 export type ColorStyleId = 'vibrant' | 'tonal' | 'expressive' | 'monochrome'
-export type ThemeModeId = 'system' | 'light' | 'dark' | 'amoled'
+export type ThemeModeId = 'system' | 'light' | 'dark' | 'amoled' | 'mica'
 
 export interface AppSettings {
   app_icon: AppIconId
