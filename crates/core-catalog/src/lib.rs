@@ -514,12 +514,9 @@ impl CatalogStore {
                     .nodes
                     .get(node_id)
                     .ok_or_else(|| CatalogError::NodeNotFound(node_id.to_string()))?;
-                node.parent_id.as_deref().is_some_and(|pid| {
-                    guard
-                        .nodes
-                        .get(pid)
-                        .is_none_or(|p| p.trashed_at.is_some())
-                })
+                node.parent_id
+                    .as_deref()
+                    .is_some_and(|pid| guard.nodes.get(pid).is_none_or(|p| p.trashed_at.is_some()))
             };
             let node = guard.nodes.get_mut(node_id).unwrap();
             node.trashed_at = None;
@@ -794,7 +791,11 @@ impl CatalogStore {
         for n in guard.nodes.values() {
             let matches_scope = active_vault_id.is_none_or(|vid| n.vault_id == vid);
             let segs = n.segments.len() as u64;
-            let effective_bytes = if n.stored_size > 0 { n.stored_size } else { n.size };
+            let effective_bytes = if n.stored_size > 0 {
+                n.stored_size
+            } else {
+                n.size
+            };
 
             if let Some(vs) = vault_map.get_mut(&n.vault_id) {
                 if n.trashed_at.is_some() {
@@ -865,7 +866,14 @@ impl CatalogStore {
         }
 
         let total_cat_bytes: u64 = cat_stats.values().map(|(_, b)| *b).sum();
-        let category_order = ["photos", "videos", "audio", "documents", "archives", "other"];
+        let category_order = [
+            "photos",
+            "videos",
+            "audio",
+            "documents",
+            "archives",
+            "other",
+        ];
         let mut categories: Vec<StorageCategorySlice> = category_order
             .iter()
             .filter_map(|&id| {
@@ -889,8 +897,16 @@ impl CatalogStore {
         categories.sort_by(|a, b| b.bytes.cmp(&a.bytes));
 
         largest_candidates.sort_by(|a, b| {
-            let ab = if a.stored_size > 0 { a.stored_size } else { a.size };
-            let bb = if b.stored_size > 0 { b.stored_size } else { b.size };
+            let ab = if a.stored_size > 0 {
+                a.stored_size
+            } else {
+                a.size
+            };
+            let bb = if b.stored_size > 0 {
+                b.stored_size
+            } else {
+                b.size
+            };
             bb.cmp(&ab)
         });
         largest_candidates.truncate(6);
@@ -901,7 +917,10 @@ impl CatalogStore {
             let b_local = b.kind == VaultKind::LocalSegments;
             a_local
                 .cmp(&b_local)
-                .then_with(|| (b.stored_bytes + b.in_progress_bytes).cmp(&(a.stored_bytes + a.in_progress_bytes)))
+                .then_with(|| {
+                    (b.stored_bytes + b.in_progress_bytes)
+                        .cmp(&(a.stored_bytes + a.in_progress_bytes))
+                })
                 .then_with(|| a.name.cmp(&b.name))
         });
 
@@ -953,7 +972,9 @@ impl CatalogStore {
     // ---------- Compressed Archive Entry Index ----------
 
     fn entries_path(&self, node_id: &str) -> PathBuf {
-        self.data_dir.join("entries").join(format!("{node_id}.json.gz"))
+        self.data_dir
+            .join("entries")
+            .join(format!("{node_id}.json.gz"))
     }
 
     pub fn save_archive_entries(
@@ -991,7 +1012,11 @@ impl CatalogStore {
         guard.checkpoints.get(job_key).cloned()
     }
 
-    pub fn get_checkpoint_segment(&self, job_key: &str, segment_index: u32) -> Option<RemoteSegment> {
+    pub fn get_checkpoint_segment(
+        &self,
+        job_key: &str,
+        segment_index: u32,
+    ) -> Option<RemoteSegment> {
         let guard = self.state.read().expect("catalog lock");
         guard
             .checkpoints
@@ -1126,10 +1151,10 @@ impl CatalogStore {
             let purged_msgs_snapshot = guard.purged_msg_ids.clone();
             guard.nodes.retain(|id, node| {
                 !purged_nodes_snapshot.contains(id)
-                    && !node
-                        .segments
-                        .iter()
-                        .any(|s| s.telegram_msg_id.is_some_and(|m| purged_msgs_snapshot.contains(&m)))
+                    && !node.segments.iter().any(|s| {
+                        s.telegram_msg_id
+                            .is_some_and(|m| purged_msgs_snapshot.contains(&m))
+                    })
             });
 
             for v in snap.vaults {
@@ -1184,18 +1209,25 @@ fn classify_storage_category(node: &DriveNode) -> &'static str {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "bmp" | "svg" | "raw" | "dng" => "photos",
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "bmp" | "svg" | "raw"
+        | "dng" => "photos",
         "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" | "flv" | "wmv" | "3gp" => "videos",
         "mp3" | "flac" | "wav" | "aac" | "ogg" | "m4a" | "opus" | "wma" => "audio",
         "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "bz2" | "zst" | "iso" | "img" => "archives",
-        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "csv" | "json" | "xml" | "html" | "epub" | "rtf" => "documents",
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "csv"
+        | "json" | "xml" | "html" | "epub" | "rtf" => "documents",
         _ if mime.starts_with("text/")
             || mime.contains("pdf")
             || mime.contains("document")
             || mime.contains("sheet")
             || mime.contains("presentation")
-            || mime.contains("json") => "documents",
-        _ if mime.contains("zip") || mime.contains("compressed") || mime.contains("archive") => "archives",
+            || mime.contains("json") =>
+        {
+            "documents"
+        }
+        _ if mime.contains("zip") || mime.contains("compressed") || mime.contains("archive") => {
+            "archives"
+        }
         _ => "other",
     }
 }
@@ -1268,7 +1300,9 @@ mod tests {
         let vid = vaults[0].id.clone();
 
         let f1 = store.create_folder(&vid, None, "Tài liệu dự án").unwrap();
-        let f2 = store.create_folder(&vid, Some(f1.id.clone()), "Năm 2026").unwrap();
+        let f2 = store
+            .create_folder(&vid, Some(f1.id.clone()), "Năm 2026")
+            .unwrap();
 
         // Moving parent into child must fail (cycle protection!)
         assert!(store.move_node(&f1.id, Some(f2.id.clone())).is_err());

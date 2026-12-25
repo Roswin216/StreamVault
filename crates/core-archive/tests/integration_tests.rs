@@ -1,7 +1,5 @@
 use core_archive::codec::{CodecPolicy, SmartCodec};
-use core_archive::extract::{
-    extract_zip64_reader, verify_zip64_reader, SegmentedReader,
-};
+use core_archive::extract::{extract_zip64_reader, verify_zip64_reader, SegmentedReader};
 use core_archive::ntfs::{
     read_entry_metadata, restore_entry_metadata, to_extended_path, EntryMetadata, NtfsTimestamps,
     WIN32_ATTR_ARCHIVE, WIN32_ATTR_HIDDEN, WIN32_ATTR_READONLY,
@@ -70,7 +68,8 @@ fn windows_long_path_and_attributes_roundtrip() {
         deep_file.to_string_lossy().len()
     );
 
-    let payload = br#"{"app":"StreamVault","status":"ok","note":"long path NTFS test"}"#.repeat(200);
+    let payload =
+        br#"{"app":"StreamVault","status":"ok","note":"long path NTFS test"}"#.repeat(200);
     fs::write(&deep_file_ext, &payload).unwrap();
 
     let custom_ts = NtfsTimestamps {
@@ -167,14 +166,9 @@ fn encrypted_aes256_gcm_segmented_roundtrip() {
         ..PackOptions::default()
     };
 
-    let pack_res = pack_directory_to_sink::<_, fn(PackProgress<'_>)>(
-        &src,
-        "secret_archive",
-        opts,
-        sink,
-        None,
-    )
-    .unwrap();
+    let pack_res =
+        pack_directory_to_sink::<_, fn(PackProgress<'_>)>(&src, "secret_archive", opts, sink, None)
+            .unwrap();
     assert!(pack_res.manifest.encryption.is_some());
     assert_eq!(pack_res.entries.len(), 2); // root dir + keys.txt
 

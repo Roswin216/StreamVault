@@ -64,7 +64,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/vaults/{vault_id}/sync/push", post(sync_push))
         .route("/api/vaults/{vault_id}/sync/pull", post(sync_pull))
         .route("/api/vaults/{vault_id}/sync/scan", post(sync_scan_interop))
-        .route("/api/vaults/{vault_id}/empty-trash", post(empty_vault_trash))
+        .route(
+            "/api/vaults/{vault_id}/empty-trash",
+            post(empty_vault_trash),
+        )
         // Settings & Storage Maintenance
         .route("/api/settings", get(get_settings).patch(update_settings))
         .route("/api/settings/verify-pin", post(verify_app_pin))
@@ -84,7 +87,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/nodes/upload",
             post(upload_file).layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024)),
         )
-        .route("/api/nodes/{node_id}", patch(update_node).delete(delete_node))
+        .route(
+            "/api/nodes/{node_id}",
+            patch(update_node).delete(delete_node),
+        )
         .route("/api/nodes/{node_id}/entries", get(get_archive_entries))
         .route("/api/nodes/{node_id}/stream", get(stream_node_file))
         // Local FS Browser
@@ -248,7 +254,10 @@ async fn auth_verify_credentials(
         .verify_and_save_credentials(req.api_id, req.api_hash)
         .await
         .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
-    if matches!(res, core_telegram::CredentialsVerifyStatus::Authorized { .. }) {
+    if matches!(
+        res,
+        core_telegram::CredentialsVerifyStatus::Authorized { .. }
+    ) {
         ensure_saved_messages_vault(&state).await;
     }
     Ok(Json(res))
@@ -371,7 +380,8 @@ async fn open_external_url(Json(req): Json<OpenUrlReq>) -> ApiResult<Json<serde_
         || url.starts_with("tg://login?token=")
         || url == "tg://resolve?domain=telegram"
         || url == "https://github.com/senapati484/teledrive"
-        || url == "https://github.com/Mahmud0808/TeleDrive";
+        || url == "https://github.com/Mahmud0808/TeleDrive"
+        || url == "https://github.com/Roswin216/StreamVault/releases/latest";
     if !allowed {
         return Err(err_resp(StatusCode::BAD_REQUEST, "URL not allowed"));
     }
@@ -617,7 +627,9 @@ async fn empty_vault_trash(
         }
         sync_remote_after_purge(&state, &vault).await;
     }
-    Ok(Json(json!({ "ok": true, "deleted_messages": deleted_remote })))
+    Ok(Json(
+        json!({ "ok": true, "deleted_messages": deleted_remote }),
+    ))
 }
 
 async fn sync_remote_after_purge(state: &AppState, vault: &Vault) {
@@ -754,7 +766,10 @@ async fn get_storage_overview(
     State(state): State<AppState>,
     Query(q): Query<StorageOverviewQuery>,
 ) -> Json<serde_json::Value> {
-    let scope = q.vault_id.as_deref().filter(|s| !s.is_empty() && *s != "all");
+    let scope = q
+        .vault_id
+        .as_deref()
+        .filter(|s| !s.is_empty() && *s != "all");
     let overview = state.catalog.storage_overview(scope);
     let data_dir = state.catalog.data_dir().to_path_buf();
     let staging_bytes = dir_size_bytes(&data_dir.join("restore_staging"));
@@ -764,9 +779,7 @@ async fn get_storage_overview(
         + fs::metadata(data_dir.join("catalog.json"))
             .map(|m| m.len())
             .unwrap_or(0);
-    let local_drives = browse_local_fs(None)
-        .map(|r| r.drives)
-        .unwrap_or_default();
+    let local_drives = browse_local_fs(None).map(|r| r.drives).unwrap_or_default();
 
     Json(json!({
         "overview": overview,
@@ -800,9 +813,7 @@ async fn resume_checkpoint(
         .catalog
         .get_checkpoint(&job_key)
         .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "Checkpoint not found"))?;
-    if cp.is_encrypted_checkpoint()
-        && req.passphrase.as_deref().unwrap_or("").is_empty()
-    {
+    if cp.is_encrypted_checkpoint() && req.passphrase.as_deref().unwrap_or("").is_empty() {
         return Err(err_resp(
             StatusCode::BAD_REQUEST,
             "Bản sao lưu này có mã hóa đầu cuối — vui lòng nhập đúng mật khẩu cũ để tiếp tục.",
@@ -1058,11 +1069,7 @@ async fn get_archive_entries(
         .catalog
         .load_archive_entries(&node_id)
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let tokens = q
-        .q
-        .as_deref()
-        .map(tokenize_query)
-        .unwrap_or_default();
+    let tokens = q.q.as_deref().map(tokenize_query).unwrap_or_default();
     let filtered: Vec<_> = entries
         .into_iter()
         .filter(|e| matches_all_tokens(&e.path, &tokens))
@@ -1326,9 +1333,12 @@ async fn stream_node_file(
             (buf, StatusCode::OK, None)
         }
     } else {
-        let msg_id = seg
-            .telegram_msg_id
-            .ok_or_else(|| (StatusCode::NOT_FOUND, "segment missing telegram_msg_id".into()))?;
+        let msg_id = seg.telegram_msg_id.ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                "segment missing telegram_msg_id".into(),
+            )
+        })?;
         let (client, _, _) = state
             .telegram
             .ensure_connected()
@@ -1445,7 +1455,9 @@ struct FsQuery {
     path: Option<String>,
 }
 
-async fn fs_browse(Query(q): Query<FsQuery>) -> ApiResult<Json<crate::fs_browse::FsBrowseResponse>> {
+async fn fs_browse(
+    Query(q): Query<FsQuery>,
+) -> ApiResult<Json<crate::fs_browse::FsBrowseResponse>> {
     let res = browse_local_fs(q.path.as_deref())
         .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(res))

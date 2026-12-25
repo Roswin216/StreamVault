@@ -20,7 +20,9 @@ pub enum ArchiveError {
     #[error("invalid ZIP64 archive: {0}")]
     CorruptArchive(String),
 
-    #[error("CRC-32 mismatch for entry '{entry}': expected {expected:#010x}, actual {actual:#010x}")]
+    #[error(
+        "CRC-32 mismatch for entry '{entry}': expected {expected:#010x}, actual {actual:#010x}"
+    )]
     CrcMismatch {
         entry: String,
         expected: u32,

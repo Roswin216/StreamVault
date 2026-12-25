@@ -234,17 +234,11 @@ impl JobManager {
     pub fn is_job_key_running(&self, job_key: &str) -> bool {
         let guard = self.jobs.read().expect("jobs lock");
         guard.values().any(|entry| {
-            entry.info.state == JobState::Running
-                && entry.info.job_key.as_deref() == Some(job_key)
+            entry.info.state == JobState::Running && entry.info.job_key.as_deref() == Some(job_key)
         })
     }
 
-    fn insert(
-        &self,
-        info: JobInfo,
-        cancel: Arc<AtomicBool>,
-        cancel_notify: Arc<Notify>,
-    ) {
+    fn insert(&self, info: JobInfo, cancel: Arc<AtomicBool>, cancel_notify: Arc<Notify>) {
         {
             let mut guard = self.jobs.write().expect("jobs lock");
             guard.insert(
@@ -288,7 +282,9 @@ impl JobManager {
         workers: usize,
         req: StartDirectUploadRequest,
     ) -> std::result::Result<JobInfo, String> {
-        let vault = catalog.get_vault(&req.vault_id).map_err(|e| e.to_string())?;
+        let vault = catalog
+            .get_vault(&req.vault_id)
+            .map_err(|e| e.to_string())?;
         if req.paths.is_empty() {
             return Err("Please select at least one file or folder to upload".into());
         }
@@ -364,7 +360,11 @@ impl JobManager {
             error: None,
             result_node_id: None,
         };
-        self.insert(info.clone(), Arc::clone(&cancel), Arc::clone(&cancel_notify));
+        self.insert(
+            info.clone(),
+            Arc::clone(&cancel),
+            Arc::clone(&cancel_notify),
+        );
 
         let manager = self.clone();
         let job_id_task = job_id.clone();
@@ -533,7 +533,8 @@ impl JobManager {
                     manager.update(&job_id_task, |j| {
                         j.state = JobState::Cancelled;
                         j.stage = "cancelled".into();
-                        j.phase = format!("Đã tạm dừng ({files_done}/{total_files} tệp đã tải lên)");
+                        j.phase =
+                            format!("Đã tạm dừng ({files_done}/{total_files} tệp đã tải lên)");
                         j.finished_at = Some(unix_now());
                     });
                     return;
@@ -611,6 +612,8 @@ impl JobManager {
                     if let Some((ref client, peer)) = tg_target {
                         let mgr = manager.clone();
                         let jid = job_id_task.clone();
+                        let mgr_flood = manager.clone();
+                        let jid_flood = job_id_task.clone();
                         let fname_cb = file_name.clone();
                         let last_emit = Arc::new(std::sync::Mutex::new(Instant::now()));
 
@@ -658,6 +661,15 @@ impl JobManager {
                                     });
                                 }
                             },
+                            Some(Arc::new(move |secs| {
+                                mgr_flood.update(&jid_flood, |j| {
+                                    j.stage = "uploading".into();
+                                    j.phase = format!(
+                                        "⏳ Telegram FLOOD_WAIT — tạm dừng {secs}s (rate limit), tự động tiếp tục..."
+                                    );
+                                    j.upload_speed_bps = 0;
+                                });
+                            })),
                         )
                         .await
                         .map_err(|e| e.to_string())
@@ -869,7 +881,9 @@ impl JobManager {
         interop_senapati: bool,
         req: StartBackupRequest,
     ) -> std::result::Result<JobInfo, String> {
-        let vault = catalog.get_vault(&req.vault_id).map_err(|e| e.to_string())?;
+        let vault = catalog
+            .get_vault(&req.vault_id)
+            .map_err(|e| e.to_string())?;
         let raw_sources: Vec<String> = if !req.source_paths.is_empty() {
             req.source_paths.clone()
         } else if !req.source_path.trim().is_empty() {
@@ -932,7 +946,11 @@ impl JobManager {
         // Deterministic E2EE checkpoint preparation & immediate passphrase verification on resume!
         let mut encryption_meta_override = None;
         let mut prepared_verifier = None;
-        if let Some(pass) = req.encryption_passphrase.as_deref().filter(|p| !p.is_empty()) {
+        if let Some(pass) = req
+            .encryption_passphrase
+            .as_deref()
+            .filter(|p| !p.is_empty())
+        {
             let existing_cp = if req.resume {
                 catalog.get_checkpoint(&job_key)
             } else {
@@ -940,8 +958,9 @@ impl JobManager {
             };
             if let Some(cp) = existing_cp {
                 if let Some(saved_meta) = cp.encryption_meta.clone() {
-                    let crypto = SegmentCrypto::from_meta(pass, &saved_meta)
-                        .map_err(|e| format!("Không thể khởi tạo khóa giải/mã hóa từ checkpoint: {e}"))?;
+                    let crypto = SegmentCrypto::from_meta(pass, &saved_meta).map_err(|e| {
+                        format!("Không thể khởi tạo khóa giải/mã hóa từ checkpoint: {e}")
+                    })?;
                     if let Some(expected_verifier) = cp.passphrase_verifier.as_deref() {
                         if crypto.passphrase_verifier() != expected_verifier {
                             return Err(
@@ -1061,7 +1080,11 @@ impl JobManager {
             error: None,
             result_node_id: None,
         };
-        self.insert(info.clone(), Arc::clone(&cancel), Arc::clone(&cancel_notify));
+        self.insert(
+            info.clone(),
+            Arc::clone(&cancel),
+            Arc::clone(&cancel_notify),
+        );
 
         let manager = self.clone();
         let rt_handle = tokio::runtime::Handle::current();
@@ -1257,7 +1280,7 @@ impl JobManager {
             let job_key_blocking = job_key.clone();
             let is_telegram = tg_target.is_some();
 
-            let completed_uploaded_bytes = Arc::new(AtomicU64::new(0));
+            let completed_uploaded_bytes = Arc::new(AtomicU64::new(cp_uploaded_bytes));
             let newly_uploaded_bytes = Arc::new(AtomicU64::new(0));
             let upload_started_at: Arc<std::sync::Mutex<Option<Instant>>> =
                 Arc::new(std::sync::Mutex::new(None));
@@ -1388,17 +1411,14 @@ impl JobManager {
                             }
                             SegmentUploadEvent::SegmentResumed {
                                 segment_index,
-                                bytes,
                                 ..
                             } => {
-                                let total_uploaded =
-                                    done_bytes_ev.fetch_add(bytes, Ordering::Relaxed) + bytes;
+                                // bytes/segments_completed were already restored from checkpoint
+                                // when the job was created; only mark this segment as resumed.
                                 mgr_ev.update(&jid_ev, |j| {
                                     j.stage = "resuming".into();
                                     j.current_segment = segment_index;
-                                    j.segments_completed += 1;
                                     j.resumed_segments += 1;
-                                    j.bytes_uploaded = total_uploaded;
                                     j.active_segment_index = segment_index;
                                     j.active_segment_sent = 0;
                                     j.active_segment_total = 0;
@@ -1644,7 +1664,9 @@ impl JobManager {
         req: StartRestoreRequest,
     ) -> std::result::Result<JobInfo, String> {
         let node = catalog.get_node(&req.node_id).map_err(|e| e.to_string())?;
-        let vault = catalog.get_vault(&node.vault_id).map_err(|e| e.to_string())?;
+        let vault = catalog
+            .get_vault(&node.vault_id)
+            .map_err(|e| e.to_string())?;
         let manifest = node
             .archive_manifest
             .clone()
@@ -1686,7 +1708,11 @@ impl JobManager {
             error: None,
             result_node_id: Some(node.id.clone()),
         };
-        self.insert(info.clone(), Arc::clone(&cancel), Arc::clone(&cancel_notify));
+        self.insert(
+            info.clone(),
+            Arc::clone(&cancel),
+            Arc::clone(&cancel_notify),
+        );
 
         let manager = self.clone();
         let out_dir = PathBuf::from(&req.output_dir);
@@ -1695,87 +1721,90 @@ impl JobManager {
 
         let handle = tokio::spawn(async move {
             let start = Instant::now();
-            let res: std::result::Result<(u64, u64, u64), String> =
-                if vault.kind == VaultKind::LocalSegments {
-                    let first_seg = node
-                        .segments
-                        .first()
-                        .and_then(|s| s.local_path.as_deref())
-                        .map(PathBuf::from);
-                    let manifest_path = first_seg
-                        .as_deref()
-                        .and_then(|p| p.parent())
-                        .map(|d| d.join(format!("{}.manifest.json", manifest.archive_name)));
+            let res: std::result::Result<(u64, u64, u64), String> = if vault.kind
+                == VaultKind::LocalSegments
+            {
+                let first_seg = node
+                    .segments
+                    .first()
+                    .and_then(|s| s.local_path.as_deref())
+                    .map(PathBuf::from);
+                let manifest_path = first_seg
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|d| d.join(format!("{}.manifest.json", manifest.archive_name)));
 
-                    match manifest_path {
-                        Some(mpath) if mpath.exists() => {
-                            let out_clone = out_dir.clone();
-                            let pass_clone = pass.clone();
-                            tokio::task::spawn_blocking(move || {
-                                let (mut reader, _) =
-                                    SegmentedReader::from_manifest_with_passphrase(
-                                        &mpath,
-                                        true,
-                                        pass_clone.as_deref(),
-                                    )?;
-                                let rep = extract_zip64_reader(&mut reader, &out_clone)?;
-                                Ok::<_, core_archive::error::ArchiveError>((
-                                    rep.files_extracted,
-                                    rep.dirs_created,
-                                    rep.total_bytes_written,
-                                ))
-                            })
-                            .await
-                            .map_err(|e| e.to_string())
-                            .and_then(|r| r.map_err(|e| e.to_string()))
-                        }
-                        _ => Err("Local segment manifest file not found on disk".into()),
+                match manifest_path {
+                    Some(mpath) if mpath.exists() => {
+                        let out_clone = out_dir.clone();
+                        let pass_clone = pass.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let (mut reader, _) = SegmentedReader::from_manifest_with_passphrase(
+                                &mpath,
+                                true,
+                                pass_clone.as_deref(),
+                            )?;
+                            let rep = extract_zip64_reader(&mut reader, &out_clone)?;
+                            Ok::<_, core_archive::error::ArchiveError>((
+                                rep.files_extracted,
+                                rep.dirs_created,
+                                rep.total_bytes_written,
+                            ))
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.map_err(|e| e.to_string()))
                     }
-                } else {
-                    let staging_dir = catalog.data_dir().join("restore_staging").join(&job_id_task);
-                    match telegram.ensure_connected().await {
-                        Ok((client, _, _)) => {
-                            match telegram.resolve_and_heal_vault_peer(&catalog, &vault).await {
-                                Ok(peer) => {
-                                    let mgr = manager.clone();
-                                    let jid = job_id_task.clone();
-                                    restore_zip64_from_telegram_with_workers(
-                                        &client,
-                                        peer,
-                                        &manifest,
-                                        &out_dir,
-                                        &staging_dir,
-                                        pass.as_deref(),
-                                        download_workers,
-                                        Some(cancel),
-                                        move |seg_idx, total_segs, got, _seg_total| {
-                                            let elapsed = start.elapsed().as_secs_f64().max(0.05);
-                                            mgr.update(&jid, |j| {
-                                                j.phase = format!(
-                                                    "Downloading segment #{seg_idx:03}/{total_segs}"
-                                                );
-                                                j.current_segment = seg_idx;
-                                                j.bytes_processed = got;
-                                                j.speed_bps = (got as f64 / elapsed) as u64;
-                                            });
-                                        },
+                    _ => Err("Local segment manifest file not found on disk".into()),
+                }
+            } else {
+                let staging_dir = catalog
+                    .data_dir()
+                    .join("restore_staging")
+                    .join(&job_id_task);
+                match telegram.ensure_connected().await {
+                    Ok((client, _, _)) => {
+                        match telegram.resolve_and_heal_vault_peer(&catalog, &vault).await {
+                            Ok(peer) => {
+                                let mgr = manager.clone();
+                                let jid = job_id_task.clone();
+                                restore_zip64_from_telegram_with_workers(
+                                    &client,
+                                    peer,
+                                    &manifest,
+                                    &out_dir,
+                                    &staging_dir,
+                                    pass.as_deref(),
+                                    download_workers,
+                                    Some(cancel),
+                                    move |seg_idx, total_segs, got, _seg_total| {
+                                        let elapsed = start.elapsed().as_secs_f64().max(0.05);
+                                        mgr.update(&jid, |j| {
+                                            j.phase = format!(
+                                                "Downloading segment #{seg_idx:03}/{total_segs}"
+                                            );
+                                            j.current_segment = seg_idx;
+                                            j.bytes_processed = got;
+                                            j.speed_bps = (got as f64 / elapsed) as u64;
+                                        });
+                                    },
+                                )
+                                .await
+                                .map(|rep| {
+                                    (
+                                        rep.files_extracted,
+                                        rep.dirs_created,
+                                        rep.total_bytes_written,
                                     )
-                                    .await
-                                    .map(|rep| {
-                                        (
-                                            rep.files_extracted,
-                                            rep.dirs_created,
-                                            rep.total_bytes_written,
-                                        )
-                                    })
-                                    .map_err(|e| e.to_string())
-                                }
-                                Err(e) => Err(e.to_string()),
+                                })
+                                .map_err(|e| e.to_string())
                             }
+                            Err(e) => Err(e.to_string()),
                         }
-                        Err(e) => Err(e.to_string()),
                     }
-                };
+                    Err(e) => Err(e.to_string()),
+                }
+            };
 
             match res {
                 Ok((files, dirs, written)) => {

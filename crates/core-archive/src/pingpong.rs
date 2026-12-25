@@ -79,9 +79,9 @@ impl PingPongWriter {
         // Pre-allocate exactly two RAM buffers once; both are recycled until finish().
         let buf_a = Vec::with_capacity(segment_size);
         let buf_b = Vec::with_capacity(segment_size);
-        empty_tx
-            .send(buf_b)
-            .map_err(|_| ArchiveError::SinkFailed("failed to prime ping-pong buffer pool".into()))?;
+        empty_tx.send(buf_b).map_err(|_| {
+            ArchiveError::SinkFailed("failed to prime ping-pong buffer pool".into())
+        })?;
 
         let consumer_handle = thread::Builder::new()
             .name("streamvault-pingpong-consumer".into())

@@ -343,7 +343,10 @@ impl TelegramService {
                 .to_string();
             (host_port, format!("Proxy ({raw_proxy})"))
         } else {
-            ("91.108.56.130:443".to_string(), "Telegram DC5 (91.108.56.130:443)".to_string())
+            (
+                "91.108.56.130:443".to_string(),
+                "Telegram DC5 (91.108.56.130:443)".to_string(),
+            )
         };
 
         let started = Instant::now();
@@ -355,7 +358,12 @@ impl TelegramService {
         {
             Ok(Ok(_)) => {
                 let ms = started.elapsed().as_millis() as u64;
-                let warn_note = if let Some(raw) = cfg.proxy_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let warn_note = if let Some(raw) = cfg
+                    .proxy_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     if !raw.starts_with("socks5://") && !raw.starts_with("socks5h://") {
                         " (Lưu ý: MTProto chỉ hỗ trợ socks5:// — vui lòng dùng cổng SOCKS5 của proxy/VPN)"
                     } else {
@@ -537,7 +545,9 @@ impl TelegramService {
     }
 
     /// Lazily connect using previously persisted credentials.
-    pub async fn ensure_connected(&self) -> Result<(Client, TelegramCredentials, Arc<JsonFileSession>)> {
+    pub async fn ensure_connected(
+        &self,
+    ) -> Result<(Client, TelegramCredentials, Arc<JsonFileSession>)> {
         {
             let guard = self.conn.lock().await;
             if let Some(active) = guard.as_ref() {
@@ -867,9 +877,7 @@ impl TelegramService {
                 };
                 Err(TelegramError::Auth("PASSWORD_HASH_INVALID".into()))
             }
-            Err(SignInError::Other(err)) => {
-                Err(TelegramError::Auth(format_invocation_error(&err)))
-            }
+            Err(SignInError::Other(err)) => Err(TelegramError::Auth(format_invocation_error(&err))),
             Err(err) => Err(TelegramError::Auth(err.to_string())),
         }
     }
@@ -983,7 +991,10 @@ impl TelegramService {
             ));
         };
 
-        let update_state = client.invoke(&tl::functions::updates::GetState {}).await.ok();
+        let update_state = client
+            .invoke(&tl::functions::updates::GetState {})
+            .await
+            .ok();
         let user = User::from_raw(client, auth_data.user);
         let auth_ref = user
             .to_ref()
@@ -1119,7 +1130,10 @@ impl TelegramService {
             if let tl::enums::Chat::Channel(ch) = chat {
                 let peer_id = PeerId::channel_unchecked(ch.id);
                 let access_hash = ch.access_hash;
-                info!("Created private Telegram storage channel '{}' (id={})", ch.title, ch.id);
+                info!(
+                    "Created private Telegram storage channel '{}' (id={})",
+                    ch.title, ch.id
+                );
                 return Ok(TelegramDialogInfo {
                     peer_id: peer_id.bot_api_dialog_id_unchecked(),
                     access_hash,
@@ -1227,7 +1241,8 @@ impl TelegramService {
         let peer = self.resolve_vault_peer(vault).await?;
         let sha = to_hex_lower(&Sha256::digest(bytes));
         let uploaded =
-            upload_bytes_concurrent(&client, file_name, bytes, workers, cancel, on_progress).await?;
+            upload_bytes_concurrent(&client, file_name, bytes, workers, cancel, on_progress)
+                .await?;
         let msg = client
             .send_message(
                 peer,
@@ -1460,7 +1475,10 @@ impl TelegramService {
                 let parent_id = if rel_folder.is_empty() {
                     None
                 } else {
-                    catalog.ensure_folder_path(&vault.id, None, &rel_folder).ok().flatten()
+                    catalog
+                        .ensure_folder_path(&vault.id, None, &rel_folder)
+                        .ok()
+                        .flatten()
                 };
                 let segments: Vec<RemoteSegment> = if let Some(segs) = f.segments {
                     let mut off = 0u64;
@@ -1745,7 +1763,10 @@ impl TelegramService {
         catalog.upsert_vault(updated_vault.clone())?;
 
         if also_push_senapati_index {
-            if let Err(e) = self.push_senapati_interop_index(catalog, &updated_vault).await {
+            if let Err(e) = self
+                .push_senapati_interop_index(catalog, &updated_vault)
+                .await
+            {
                 warn!("Senapati interop index sync skipped: {e}");
             }
         }

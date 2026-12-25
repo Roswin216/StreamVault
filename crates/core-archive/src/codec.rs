@@ -41,8 +41,8 @@ const PRECOMPRESSED_EXTENSIONS: &[&str] = &[
     "mpeg", "ogv", // Audio
     "mp3", "aac", "m4a", "ogg", "opus", "flac", "wma", "amr", "ac3",
     // Archives & packages
-    "zip", "7z", "rar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz4", "lzma", "cab",
-    "apk", "apks", "xapk", "obb", "ipa", "dmg", "jar", "war", "ear", "whl", "deb", "rpm", "crx",
+    "zip", "7z", "rar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz4", "lzma", "cab", "apk",
+    "apks", "xapk", "obb", "ipa", "dmg", "jar", "war", "ear", "whl", "deb", "rpm", "crx",
     "xpi", // Compressed documents & web fonts
     "pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "woff", "woff2", "br",
     // Game / binary blobs commonly compressed

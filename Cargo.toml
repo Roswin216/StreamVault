@@ -10,10 +10,10 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.5"
+version = "1.3.7"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/streamvault/streamvault"
+repository = "https://github.com/Roswin216/StreamVault"
 authors = ["StreamVault Contributors"]
 
 [workspace.dependencies]

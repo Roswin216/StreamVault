@@ -233,17 +233,21 @@ pub fn decode_senapati_index_message(text: &str) -> Option<SenapatiIndexChunk> {
     if !trimmed.contains("teledrive_index") {
         return None;
     }
-    let parsed: SenapatiIndexChunk = if let Some(b64) = trimmed.strip_prefix(SENAPATI_INDEX_GZ_PREFIX) {
-        let compressed = BASE64_STD.decode(b64.trim()).ok()?;
-        let mut decoder = GzDecoder::new(&compressed[..]);
-        let mut json_str = String::new();
-        decoder.read_to_string(&mut json_str).ok()?;
-        serde_json::from_str(&json_str).ok()?
-    } else {
-        serde_json::from_str(trimmed).ok()?
-    };
+    let parsed: SenapatiIndexChunk =
+        if let Some(b64) = trimmed.strip_prefix(SENAPATI_INDEX_GZ_PREFIX) {
+            let compressed = BASE64_STD.decode(b64.trim()).ok()?;
+            let mut decoder = GzDecoder::new(&compressed[..]);
+            let mut json_str = String::new();
+            decoder.read_to_string(&mut json_str).ok()?;
+            serde_json::from_str(&json_str).ok()?
+        } else {
+            serde_json::from_str(trimmed).ok()?
+        };
 
-    if !parsed.teledrive_index || parsed.total_chunks == 0 || parsed.chunk_index >= parsed.total_chunks {
+    if !parsed.teledrive_index
+        || parsed.total_chunks == 0
+        || parsed.chunk_index >= parsed.total_chunks
+    {
         return None;
     }
     Some(parsed)
@@ -292,10 +296,7 @@ pub fn build_senapati_index_payloads(
         if node.encrypted || node.trashed_at.is_some() {
             continue;
         }
-        let parent_rel = folder_paths
-            .get(&node.id)
-            .map(String::as_str)
-            .unwrap_or("");
+        let parent_rel = folder_paths.get(&node.id).map(String::as_str).unwrap_or("");
         let senapati_parent = normalize_senapati_folder_path(parent_rel);
 
         match node.kind {
@@ -513,7 +514,11 @@ mod tests {
         let decoded = decode_senapati_index_message(&encoded).expect("decode gz");
         assert!(decoded.teledrive_index);
         assert_eq!(decoded.files.len(), 2);
-        let pdf = decoded.files.iter().find(|f| f.name == "report.pdf").unwrap();
+        let pdf = decoded
+            .files
+            .iter()
+            .find(|f| f.name == "report.pdf")
+            .unwrap();
         assert_eq!(pdf.folder_path, "/Documents");
         assert_eq!(pdf.message_id, 77);
         assert!(pdf.starred);

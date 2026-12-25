@@ -6,6 +6,38 @@ All notable milestones in **StreamVault** are documented chronologically here so
 
 ---
 
+## [v1.3.7] - 2026-12-25 — Seamless Windows Mica/Acrylic Frame, Native Icon Sync & Update Checker
+
+### Added
+- **Seamless borderless titlebar (`apps/desktop` + `WindowTitlebar.tsx`)**: Replaces Windows 10's opaque black caption bar and protruding side frame with a unified `30px` Acrylic/Mica titlebar while keeping native Aero Snap, drop shadow, maximize work-area sizing, double-click maximize/restore, right-click system menu, and 8-direction resize handles.
+- **Independent Windows Mica / Acrylic toggle**: Uses native `DWMWA_SYSTEMBACKDROP_TYPE` on Windows 11 and falls back to `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) on Windows 10.
+- **Native window & taskbar icon sync**: Changing the app icon in Appearance now updates both the window icon and Windows taskbar icon via IPC.
+- **In-app update checker**: Automatically checks GitHub Releases on launch (silently ignoring offline/rate-limit errors) and supports manual checks with a release-notes dialog.
+
+### Fixed
+- **Windows 10 Acrylic blur & white rectangle**: Fixed the stale pre-maximize white rectangle using `with_no_redirection_bitmap(true)` and restored frosted dark Acrylic blur (`0x78000000`) instead of `0x00000000` (which disabled blur completely on Windows 10 21H2).
+- **Liquid Glass toggle**: Temporarily locked `disabled` (`false`) with accurate UI copy and disabled cursor while Mica styling is refined.
+- **Checkpoint resume & `FLOOD_WAIT`**: Restored checkpoint upload progress without double-counting resumed segments; surfaced Telegram `FLOOD_WAIT` pauses and reset stale speed readings in direct uploads and CLI.
+- **Build reliability (`build.ps1`)**: Always rebuilds the React frontend before packaging and uses `--locked` Cargo builds.
+
+---
+
+## [v1.2.4] - 2026-12-23 — In-App Update Check
+
+### Added
+- Automatic and manual stable GitHub Releases checks with a release-notes dialog. Download opens the official releases page; the running executable is not silently replaced.
+
+## [v1.1.0] - 2026-12-23 — Windows Mica, Resume Progress & FLOOD_WAIT
+
+### Added
+- Independent Windows DWM Mica background toggle, separate from Light, Dark and AMOLED themes.
+
+### Fixed
+- Restored checkpoint upload progress without counting resumed segments twice.
+- Surfaced Telegram `FLOOD_WAIT` in direct-upload progress and reset stale speed while Telegram waits.
+
+---
+
 ## [v0.2.5] - 2026-12-19 — Native Multi-Folder Drag-and-Drop, Zero-Knowledge E2EE (`SVEF01`), Tombstone Purge & Network/Speed Overhaul
 
 ### Added

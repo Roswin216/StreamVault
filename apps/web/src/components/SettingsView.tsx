@@ -52,6 +52,9 @@ interface Props {
   savedApiId?: number | null
   vaults: Vault[]
   activeVaultId: string
+  version: string
+  checkingUpdates: boolean
+  onCheckUpdates: () => void
   onUpdateSettings: (patch: SettingsPatch) => Promise<void>
   onOpenAuth: () => void
   onLogout: () => Promise<void>
@@ -76,7 +79,7 @@ function Toggle({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-50 ${
+      className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         checked ? 'border-primary bg-primary' : 'border-border bg-secondary'
       }`}
     >
@@ -98,6 +101,9 @@ export function SettingsView({
   savedApiId,
   vaults,
   activeVaultId,
+  version,
+  checkingUpdates,
+  onCheckUpdates,
   onUpdateSettings,
   onOpenAuth,
   onLogout,
@@ -261,7 +267,6 @@ export function SettingsView({
     light: isVi ? 'Sáng (Light)' : 'Light',
     dark: isVi ? 'Tối (Google Dark)' : 'Dark',
     amoled: isVi ? 'Đen tuyền (AMOLED)' : 'Pure Black (AMOLED)',
-    mica: isVi ? 'Mica (blur Windows)' : 'Mica (Windows blur)',
   }
 
   return (
@@ -326,7 +331,7 @@ export function SettingsView({
               <p className="mb-4 text-xs text-muted-foreground">
                 {isVi
                   ? 'Thay đổi biểu tượng StreamVault trên thanh tiêu đề ứng dụng và tab.'
-                  : 'Changes the StreamVault brand icon across the app header and window tab.'}
+                  : 'Changes the StreamVault brand icon across the app header, window title bar, and taskbar.'}
               </p>
               <div className="grid grid-cols-4 gap-3 sm:grid-cols-6">
                 {APP_ICONS.map((icon) => {
@@ -458,7 +463,7 @@ export function SettingsView({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {(['system', 'light', 'dark', 'amoled', 'mica'] as ThemeModeId[]).map((m) => (
+                  {(['system', 'light', 'dark', 'amoled'] as ThemeModeId[]).map((m) => (
                     <button
                       key={m}
                       type="button"
@@ -515,13 +520,31 @@ export function SettingsView({
                   <div className="text-[14px] font-medium text-foreground">Liquid glass</div>
                   <div className="text-xs text-muted-foreground">
                     {isVi
-                      ? 'Hiệu ứng kính mờ trên thanh điều hướng và thanh công cụ.'
-                      : 'Frosted glass effect on the navigation bar and toolbars.'}
+                      ? 'Tạm khóa trong lúc hoàn thiện hiệu ứng nền Mica.'
+                      : 'Temporarily disabled while Mica styling is refined.'}
                   </div>
                 </div>
                 <Toggle
-                  checked={settings.liquid_glass}
-                  onChange={(v) => patch({ liquid_glass: v })}
+                  checked={false}
+                  disabled
+                  onChange={() => {}}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-5 py-4">
+                <div>
+                  <div className="text-[14px] font-medium text-foreground">
+                    {isVi ? 'Nền Mica' : 'Mica background'}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {isVi
+                      ? 'Hiệu ứng blur/mica nền cho app desktop (Windows 10/11).'
+                      : 'Blur/Mica background for the desktop app (Windows 10/11).'}
+                  </div>
+                </div>
+                <Toggle
+                  checked={settings.mica_background}
+                  onChange={(v) => patch({ mica_background: v })}
                 />
               </div>
 
@@ -1465,7 +1488,7 @@ export function SettingsView({
               <div>
                 <h3 className="text-lg font-semibold text-foreground">StreamVault Desktop</h3>
                 <p className="text-xs text-muted-foreground">
-                  v0.2.0 · Pure Rust MTProto + Zero-Disk Streaming ZIP64 + Full Windows NTFS 0x000A
+                  {version} · Pure Rust MTProto + Zero-Disk Streaming ZIP64 + Full Windows NTFS 0x000A
                 </p>
               </div>
             </div>
@@ -1475,6 +1498,15 @@ export function SettingsView({
                 : 'Combines Zero-Disk Ping-Pong RAM ZIP64 NTFS backups with direct uncompressed file/folder cloud drive fully interoperable with both Mahmud0808/TeleDrive and senapati484/teledrive.'}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onCheckUpdates}
+                disabled={checkingUpdates}
+                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
+                {isVi ? 'Kiểm tra cập nhật' : 'Check for updates'}
+              </button>
               <button
                 type="button"
                 onClick={() => void api.openExternalUrl('https://github.com/Mahmud0808/TeleDrive')}

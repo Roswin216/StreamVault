@@ -369,7 +369,10 @@ async fn run(data_dir: PathBuf, command: Commands) -> Result<(), Box<dyn std::er
             let account = if qr {
                 println!("Requesting Telegram QR login token...");
                 loop {
-                    match tg.poll_qr_login(Some(api_id), Some(api_hash.clone())).await? {
+                    match tg
+                        .poll_qr_login(Some(api_id), Some(api_hash.clone()))
+                        .await?
+                    {
                         QrPollStatus::Pending { challenge } => {
                             let art = render_qr_terminal(&challenge.login_url)?;
                             println!("\n{art}\n");
@@ -601,6 +604,11 @@ async fn run(data_dir: PathBuf, command: Commands) -> Result<(), Box<dyn std::er
                             &sha256[..16]
                         );
                     }
+                    SegmentUploadEvent::FloodWait { secs } => {
+                        eprintln!(
+                            "\r[FLOOD_WAIT] Telegram rate-limit — sleeping {secs}s before retry..."
+                        );
+                    }
                 })),
             });
 
@@ -762,11 +770,17 @@ async fn run(data_dir: PathBuf, command: Commands) -> Result<(), Box<dyn std::er
             match direction.to_lowercase().as_str() {
                 "push" => {
                     let msg_id = tg.push_catalog_snapshot(&catalog, &v).await?;
-                    println!("Catalog pushed & pinned to Telegram vault '{}' (msg_id={msg_id})", v.name);
+                    println!(
+                        "Catalog pushed & pinned to Telegram vault '{}' (msg_id={msg_id})",
+                        v.name
+                    );
                 }
                 "pull" => {
                     let (vm, nm) = tg.pull_catalog_snapshot(&catalog, &v).await?;
-                    println!("Catalog pulled from '{}' (merged {vm} vaults, {nm} nodes)", v.name);
+                    println!(
+                        "Catalog pulled from '{}' (merged {vm} vaults, {nm} nodes)",
+                        v.name
+                    );
                 }
                 _ => return Err("direction must be 'push' or 'pull'".into()),
             }
@@ -850,9 +864,16 @@ async fn run(data_dir: PathBuf, command: Commands) -> Result<(), Box<dyn std::er
                         &sha[..16]
                     );
                 });
-                pack_directory_to_sink(&source, &archive_name, options, sink, Some(&mut progress_cb))?
+                pack_directory_to_sink(
+                    &source,
+                    &archive_name,
+                    options,
+                    sink,
+                    Some(&mut progress_cb),
+                )?
             } else {
-                let out_dir = output_dir.ok_or("--output-dir is required unless --discard is set")?;
+                let out_dir =
+                    output_dir.ok_or("--output-dir is required unless --discard is set")?;
                 let sink = DiskSegmentSink::new(out_dir.clone(), archive_name.clone())?
                     .with_callback(|idx, len, sha| {
                         eprintln!(

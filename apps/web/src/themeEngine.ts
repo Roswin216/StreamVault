@@ -1,5 +1,12 @@
 import type { AppIconId, AppSettings, ColorStyleId, ThemeColorId } from './types'
 
+declare global {
+  interface Window {
+    __svSetMica?: (enabled: boolean) => void
+    __svSetNativeIcon?: (payload: { small: string; big: string }) => void
+  }
+}
+
 export interface ThemeColorSpec {
   id: ThemeColorId
   label: string
@@ -219,7 +226,7 @@ export function buildAppIconSvgString(id: AppIconId): string {
 
 export function applyAppearanceToDocument(settings: Pick<
   AppSettings,
-  'theme_mode' | 'theme_color' | 'color_style' | 'liquid_glass' | 'compact_layout' | 'app_icon'
+  'theme_mode' | 'theme_color' | 'color_style' | 'liquid_glass' | 'mica_background' | 'compact_layout' | 'app_icon'
 >): void {
   const root = document.documentElement
   const prefersDark =
@@ -233,9 +240,14 @@ export function applyAppearanceToDocument(settings: Pick<
   root.classList.remove('dark', 'amoled', 'liquid-glass', 'compact-layout', 'mica')
   if (resolvedMode === 'dark') root.classList.add('dark')
   if (resolvedMode === 'amoled') root.classList.add('amoled')
-  if (resolvedMode === 'mica') root.classList.add('mica')
   if (settings.liquid_glass) root.classList.add('liquid-glass')
   if (settings.compact_layout) root.classList.add('compact-layout')
+  if (settings.mica_background) root.classList.add('mica')
+  if (window.__svSetMica) {
+    const wasEnabled = root.dataset.svMica === '1'
+    if (settings.mica_background || wasEnabled) window.__svSetMica(settings.mica_background)
+    root.dataset.svMica = settings.mica_background ? '1' : '0'
+  }
 
   const isDark = resolvedMode === 'dark' || resolvedMode === 'amoled'
   const palette = THEME_COLORS.find((c) => c.id === settings.theme_color) ?? THEME_COLORS[0]
@@ -274,4 +286,42 @@ export function applyAppearanceToDocument(settings: Pick<
     document.head.appendChild(link)
   }
   link.href = encoded
+
+  // Push the selected icon into the native Windows titlebar/taskbar when available.
+  if (window.__svSetNativeIcon) {
+    const sequence = ++nativeIconSequence
+    void renderNativeIcon(svg, sequence)
+  }
+}
+
+let nativeIconSequence = 0
+
+async function renderNativeIcon(svg: string, sequence: number) {
+  const render = async (size: number): Promise<string> => {
+    const img = new Image()
+    const ready = new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = () => reject(new Error('icon load failed'))
+    })
+    img.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+    await ready
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('canvas unavailable')
+    ctx.clearRect(0, 0, size, size)
+    ctx.drawImage(img, 0, 0, size, size)
+    const data = ctx.getImageData(0, 0, size, size).data
+    let binary = ''
+    for (let i = 0; i < data.length; i++) binary += String.fromCharCode(data[i])
+    return window.btoa(binary)
+  }
+  try {
+    const [small, big] = await Promise.all([render(32), render(64)])
+    if (sequence !== nativeIconSequence) return
+    window.__svSetNativeIcon?.({ small, big })
+  } catch {
+    // Keep the in-app icon even if native rendering is unavailable.
+  }
 }

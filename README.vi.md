@@ -10,7 +10,7 @@
 
 **Ổ đĩa đám mây Telegram & công cụ sao lưu Streaming ZIP64 không tốn ổ tạm, giữ nguyên 100% metadata Windows NTFS — viết bằng 100% Pure Rust + React 19.**
 
-[![Phiên bản](https://img.shields.io/badge/release-v0.2.5-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
+[![Phiên bản](https://img.shields.io/badge/release-v1.3.7-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
 [![Rust](https://img.shields.io/badge/Rust-100%25%20Pure%20Rust-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![React 19](https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![Windows Native](https://img.shields.io/badge/Windows-WebView2%20Native-0078D6?style=flat-square&logo=windows)](https://github.com/Roswin216/StreamVault/blob/main/apps/desktop/src/main.rs)
@@ -65,7 +65,7 @@ flowchart LR
 
 ### 1. Tải bản đóng gói sẵn cho Windows (Khuyên dùng)
 
-Tải gói **`StreamVault-v0.2.5-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
+Tải gói **`StreamVault-v1.3.7-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
 
 ### 2. Hoặc biên dịch trực tiếp từ mã nguồn
 

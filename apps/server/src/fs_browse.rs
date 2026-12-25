@@ -30,13 +30,12 @@ pub fn browse_local_fs(requested: Option<&str>) -> std::io::Result<FsBrowseRespo
     let drives = list_drives();
     let current = match requested.map(str::trim).filter(|s| !s.is_empty()) {
         Some(p) => PathBuf::from(p),
-        None => std::env::current_dir()
-            .or_else(|_| {
-                drives
-                    .first()
-                    .map(|d| PathBuf::from(&d.path))
-                    .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no cwd"))
-            })?,
+        None => std::env::current_dir().or_else(|_| {
+            drives
+                .first()
+                .map(|d| PathBuf::from(&d.path))
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no cwd"))
+        })?,
     };
 
     let parent_path = current
@@ -101,12 +100,7 @@ fn list_drives() -> Vec<FsDriveInfo> {
             let mut total = 0u64;
             let mut total_free = 0u64;
             let ok = unsafe {
-                GetDiskFreeSpaceExW(
-                    wide.as_ptr(),
-                    &mut free_avail,
-                    &mut total,
-                    &mut total_free,
-                )
+                GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_avail, &mut total, &mut total_free)
             };
             out.push(FsDriveInfo {
                 name: format!("{}:", letter as char),

@@ -15,7 +15,10 @@ fn main() {
     let Some(repo_root) = manifest_dir.parent().and_then(Path::parent) else {
         return;
     };
-    let ico_path = repo_root.join("docs").join("assets").join("StreamVault.ico");
+    let ico_path = repo_root
+        .join("docs")
+        .join("assets")
+        .join("StreamVault.ico");
     if !ico_path.is_file() {
         println!(
             "cargo:warning=StreamVault icon not found at {}",
@@ -67,7 +70,10 @@ fn main() {
             return;
         }
 
-        println!("cargo:rustc-link-arg-bin=StreamVault={}", res_path.display());
+        println!(
+            "cargo:rustc-link-arg-bin=StreamVault={}",
+            res_path.display()
+        );
     } else if target_env == "gnu" {
         let obj_path = out_dir.join("streamvault.o");
         let candidates = ["windres", "x86_64-w64-mingw32-windres", "llvm-windres"];
@@ -80,7 +86,10 @@ fn main() {
                 .status()
             {
                 if status.success() && obj_path.is_file() {
-                    println!("cargo:rustc-link-arg-bin=StreamVault={}", obj_path.display());
+                    println!(
+                        "cargo:rustc-link-arg-bin=StreamVault={}",
+                        obj_path.display()
+                    );
                     return;
                 }
             }
@@ -90,11 +99,7 @@ fn main() {
 }
 
 fn find_msvc_rc(target_arch: &str) -> Option<PathBuf> {
-    if Command::new("rc.exe")
-        .arg("/?")
-        .output()
-        .is_ok()
-    {
+    if Command::new("rc.exe").arg("/?").output().is_ok() {
         return Some(PathBuf::from("rc.exe"));
     }
 
@@ -108,7 +113,12 @@ fn find_msvc_rc(target_arch: &str) -> Option<PathBuf> {
     let mut roots = Vec::new();
     for var in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Ok(base) = env::var(var) {
-            roots.push(PathBuf::from(base).join("Windows Kits").join("10").join("bin"));
+            roots.push(
+                PathBuf::from(base)
+                    .join("Windows Kits")
+                    .join("10")
+                    .join("bin"),
+            );
         }
     }
 
@@ -125,7 +135,10 @@ fn find_msvc_rc(target_arch: &str) -> Option<PathBuf> {
             let candidate = path.join(sdk_arch).join("rc.exe");
             if candidate.is_file() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                let parts: Vec<u32> = name.split('.').filter_map(|p| p.parse::<u32>().ok()).collect();
+                let parts: Vec<u32> = name
+                    .split('.')
+                    .filter_map(|p| p.parse::<u32>().ok())
+                    .collect();
                 versioned.push((parts, candidate));
             }
         }

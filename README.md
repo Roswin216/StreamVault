@@ -10,7 +10,7 @@
 
 **Zero-disk streaming ZIP64 Telegram Cloud Drive & NTFS-preserving backup engine — built in 100% pure Rust + React 19.**
 
-[![Version](https://img.shields.io/badge/release-v0.2.5-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
+[![Version](https://img.shields.io/badge/release-v1.3.7-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
 [![Rust](https://img.shields.io/badge/Rust-100%25%20Pure%20Rust-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![React 19](https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![Windows Native](https://img.shields.io/badge/Windows-WebView2%20Native-0078D6?style=flat-square&logo=windows)](https://github.com/Roswin216/StreamVault/blob/main/apps/desktop/src/main.rs)
@@ -96,7 +96,7 @@ apps/
 
 ### 1. Download Pre-built Windows Binaries (Recommended)
 
-Download the latest **`StreamVault-v0.2.5-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
+Download the latest **`StreamVault-v1.3.7-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
 
 Or after building from source, run:
 

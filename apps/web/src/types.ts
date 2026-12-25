@@ -342,7 +342,7 @@ export type ThemeColorId =
   | 'brown'
 
 export type ColorStyleId = 'vibrant' | 'tonal' | 'expressive' | 'monochrome'
-export type ThemeModeId = 'system' | 'light' | 'dark' | 'amoled' | 'mica'
+export type ThemeModeId = 'system' | 'light' | 'dark' | 'amoled'
 
 export interface AppSettings {
   app_icon: AppIconId
@@ -351,6 +351,7 @@ export interface AppSettings {
   theme_mode: ThemeModeId
   language: 'vi' | 'en'
   liquid_glass: boolean
+  mica_background: boolean
   compact_layout: boolean
   default_view: 'list' | 'grid'
   grid_columns: number

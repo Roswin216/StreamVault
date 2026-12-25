@@ -204,8 +204,8 @@ impl<W: Write> StreamingZip64Writer<W> {
 
         let local_header_offset = self.writer.bytes_written();
         let method = self.config.codec.choose(Path::new(&normalized), size_hint);
-        let use_zip64_dd = self.config.force_zip64_dd
-            || size_hint.is_none_or(|sz| sz >= ZIP64_DD_THRESHOLD);
+        let use_zip64_dd =
+            self.config.force_zip64_dd || size_hint.is_none_or(|sz| sz >= ZIP64_DD_THRESHOLD);
 
         let (dos_time, dos_date) = filetime_to_dos_datetime(metadata.timestamps.mtime);
         let ntfs_extra = encode_ntfs_extra_field(&metadata.timestamps);
@@ -398,8 +398,7 @@ impl<W: Write> StreamingZip64Writer<W> {
             // 32..34 file comment length = 0
             // 34..36 disk number start = 0
             // 36..38 internal file attributes = 0
-            hdr[38..42]
-                .copy_from_slice(&entry.metadata.to_zip_external_attributes().to_le_bytes());
+            hdr[38..42].copy_from_slice(&entry.metadata.to_zip_external_attributes().to_le_bytes());
             hdr[42..46].copy_from_slice(&cd_offset_32.to_le_bytes());
 
             self.writer.write_all(&hdr)?;

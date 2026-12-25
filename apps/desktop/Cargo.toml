@@ -18,3 +18,4 @@ serde_json.workspace = true
 tao = "0.38"
 tokio.workspace = true
 wry = "0.58"
+base64.workspace = true

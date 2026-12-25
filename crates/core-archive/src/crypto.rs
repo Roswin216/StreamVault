@@ -335,12 +335,8 @@ pub fn decrypt_svef_bytes(ciphertext: &[u8], passphrase: &str) -> Result<Vec<u8>
         ));
     }
     let chunk_kib = u16::from_le_bytes([ciphertext[6], ciphertext[7]]).max(1);
-    let iterations = u32::from_le_bytes([
-        ciphertext[8],
-        ciphertext[9],
-        ciphertext[10],
-        ciphertext[11],
-    ]);
+    let iterations =
+        u32::from_le_bytes([ciphertext[8], ciphertext[9], ciphertext[10], ciphertext[11]]);
     if iterations == 0 || iterations > 5_000_000 {
         return Err(ArchiveError::Crypto(
             "invalid PBKDF2 iteration count in SVEF header".into(),
@@ -490,9 +486,18 @@ mod tests {
     fn svef01_streaming_file_encryption_roundtrip_and_anti_tamper() {
         let payload = b"Zero-knowledge StreamVault file encryption test! ".repeat(500);
         let mut enc = Vec::new();
-        encrypt_svef_stream_with_params(&mut payload.as_slice(), &mut enc, "my-secret-key", 4, 1_000)
-            .unwrap();
-        assert_eq!(enc.len() as u64, svef_encrypted_size(payload.len() as u64, 4));
+        encrypt_svef_stream_with_params(
+            &mut payload.as_slice(),
+            &mut enc,
+            "my-secret-key",
+            4,
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(
+            enc.len() as u64,
+            svef_encrypted_size(payload.len() as u64, 4)
+        );
         assert!(is_svef_encrypted(&enc));
 
         let dec = decrypt_svef_bytes(&enc, "my-secret-key").unwrap();

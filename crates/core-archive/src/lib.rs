@@ -143,7 +143,10 @@ where
             };
             let meta = crypto.meta().clone();
             let enc_sink = EncryptingSegmentSink::new(sink, crypto);
-            (PingPongWriter::new(options.segment_size, enc_sink)?, Some(meta))
+            (
+                PingPongWriter::new(options.segment_size, enc_sink)?,
+                Some(meta),
+            )
         } else {
             (PingPongWriter::new(options.segment_size, sink)?, None)
         }
@@ -628,7 +631,10 @@ mod tests {
         // 3) Join segments into a monolithic .zip and verify again
         let joined_zip = root.join("joined.zip");
         let join_report = join_segments_from_manifest(&manifest_path, &joined_zip).unwrap();
-        assert_eq!(join_report.total_bytes, pack_res.manifest.total_archive_bytes);
+        assert_eq!(
+            join_report.total_bytes,
+            pack_res.manifest.total_archive_bytes
+        );
         let mut zip_file = File::open(&joined_zip).unwrap();
         let verify_joined = verify_zip64_reader(&mut zip_file).unwrap();
         assert_eq!(verify_joined.file_count, 3);
@@ -654,7 +660,12 @@ mod tests {
         let seg_out = root.join("segments");
         let sink = DiskSegmentSink::new(seg_out.clone(), "multi_backup".into()).unwrap();
         let res = pack_sources_to_sink::<_, fn(PackProgress<'_>)>(
-            &[f1.as_path(), f2.as_path(), nested_dup.as_path(), loose.as_path()],
+            &[
+                f1.as_path(),
+                f2.as_path(),
+                nested_dup.as_path(),
+                loose.as_path(),
+            ],
             "multi_backup",
             PackOptions::default(),
             sink,
@@ -671,10 +682,22 @@ mod tests {
         let (mut reader, _) = SegmentedReader::from_manifest(&manifest_path, true).unwrap();
         let rep = extract_zip64_reader(&mut reader, &extracted).unwrap();
         assert_eq!(rep.files_extracted, 4);
-        assert_eq!(fs::read(extracted.join("Backup game 3").join("save1.dat")).unwrap(), b"game-3-data");
-        assert_eq!(fs::read(extracted.join("Backup game 4").join("save2.dat")).unwrap(), b"game-4-data");
-        assert_eq!(fs::read(extracted.join("Backup game 3 (2)").join("dup.dat")).unwrap(), b"dup-folder-data");
-        assert_eq!(fs::read(extracted.join("readme.txt")).unwrap(), b"loose-file");
+        assert_eq!(
+            fs::read(extracted.join("Backup game 3").join("save1.dat")).unwrap(),
+            b"game-3-data"
+        );
+        assert_eq!(
+            fs::read(extracted.join("Backup game 4").join("save2.dat")).unwrap(),
+            b"game-4-data"
+        );
+        assert_eq!(
+            fs::read(extracted.join("Backup game 3 (2)").join("dup.dat")).unwrap(),
+            b"dup-folder-data"
+        );
+        assert_eq!(
+            fs::read(extracted.join("readme.txt")).unwrap(),
+            b"loose-file"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

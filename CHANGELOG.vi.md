@@ -6,6 +6,38 @@ Tất cả các mốc phát triển quan trọng của **StreamVault** được 
 
 ---
 
+## [v1.3.7] - 2026-12-25 — Thanh tiêu đề Mica/Acrylic liền mạch, đồng bộ icon native & kiểm tra cập nhật
+
+### Tính năng mới
+- **Thanh tiêu đề liền mạch không viền đen (`apps/desktop` + `WindowTitlebar.tsx`)**: Thay thanh caption đen mặc định và viền lòi 2 bên trên Windows 10 bằng thanh tiêu đề `30px` dùng chung nền Acrylic/Mica, giữ nguyên Aero Snap, bóng đổ native, vùng làm việc maximize chuẩn, double-click phóng to/thu nhỏ, menu chuột phải hệ thống và vùng kéo resize 8 hướng.
+- **Công tắc nền Mica độc lập**: Dùng `DWMWA_SYSTEMBACKDROP_TYPE` native trên Windows 11 và tự fallback sang `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) trên Windows 10.
+- **Đồng bộ icon ứng dụng native**: Đổi App Icon trong Appearance sẽ cập nhật cả icon cửa sổ lẫn taskbar Windows qua IPC.
+- **Kiểm tra cập nhật trong ứng dụng**: Tự động kiểm tra GitHub Releases khi mở app (ẩn lỗi mạng/rate-limit ở chế độ nền) và hỗ trợ kiểm tra thủ công kèm hộp thoại ghi chú phát hành.
+
+### Sửa lỗi
+- **Blur Acrylic & mảng trắng trên Windows 10**: Xóa hẳn mảng trắng khi maximize bằng `with_no_redirection_bitmap(true)` và khôi phục tint tối `0x78000000` (trước đó `0x00000000` làm Windows 10 21H2 tắt hẳn blur thành trong suốt trơn).
+- **Công tắc Liquid Glass**: Tạm khóa (`false`, `disabled`) kèm mô tả rõ ràng và con trỏ `not-allowed` trong lúc hoàn thiện nền Mica.
+- **Checkpoint resume & `FLOOD_WAIT`**: Khôi phục tiến độ upload từ checkpoint mà không cộng trùng segment đã tải; hiển thị trạng thái tạm dừng `FLOOD_WAIT` và đặt lại tốc độ cũ trong cả app lẫn CLI.
+- **Ổn định build (`build.ps1`)**: Luôn build lại frontend trước khi đóng gói và chạy Cargo với `--locked`.
+
+---
+
+## [v1.2.4] - 2026-12-23 — Kiểm tra cập nhật trong ứng dụng
+
+### Tính năng mới
+- Tự động kiểm tra GitHub Releases khi khởi động và cho phép kiểm tra thủ công; hiển thị ghi chú phát hành. Nút Tải xuống mở trang release chính thức, không tự thay thế file `.exe` đang chạy.
+
+## [v1.1.0] - 2026-12-23 — Nền Mica Windows, tiến độ resume và FLOOD_WAIT
+
+### Tính năng mới
+- Công tắc nền Mica Windows DWM độc lập với các chế độ Light, Dark và AMOLED.
+
+### Sửa lỗi
+- Khôi phục tiến độ upload từ checkpoint mà không cộng trùng các segment đã resume.
+- Hiển thị Telegram `FLOOD_WAIT` trong tiến độ tải trực tiếp và xóa tốc độ cũ trong lúc chờ Telegram.
+
+---
+
 ## [v0.2.5] - 2026-12-19 — Kéo thả nhiều thư mục native, E2EE Zero-Knowledge (`SVEF01`), Chống đồng bộ lại khi xóa & Tối ưu mạng/tốc độ
 
 ### Tính năng mới

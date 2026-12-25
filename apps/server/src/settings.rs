@@ -16,6 +16,7 @@ pub struct AppSettings {
     pub theme_mode: String,
     pub language: String,
     pub liquid_glass: bool,
+    pub mica_background: bool,
     pub compact_layout: bool,
     pub default_view: String,
     pub grid_columns: u8,
@@ -68,6 +69,7 @@ impl Default for AppSettings {
             theme_mode: "dark".into(),
             language: "vi".into(),
             liquid_glass: false,
+            mica_background: false,
             compact_layout: false,
             default_view: "list".into(),
             grid_columns: 4,
@@ -115,6 +117,7 @@ pub struct SettingsPatch {
     pub theme_mode: Option<String>,
     pub language: Option<String>,
     pub liquid_glass: Option<bool>,
+    pub mica_background: Option<bool>,
     pub compact_layout: Option<bool>,
     pub default_view: Option<String>,
     pub grid_columns: Option<u8>,
@@ -202,6 +205,9 @@ impl SettingsStore {
             }
             if let Some(v) = patch.liquid_glass {
                 s.liquid_glass = v;
+            }
+            if let Some(v) = patch.mica_background {
+                s.mica_background = v;
             }
             if let Some(v) = patch.compact_layout {
                 s.compact_layout = v;

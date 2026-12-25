@@ -1,4 +1,6 @@
-use grammers_session::types::{ChannelState, DcOption, PeerId, PeerInfo, UpdateState, UpdatesState};
+use grammers_session::types::{
+    ChannelState, DcOption, PeerId, PeerInfo, UpdateState, UpdatesState,
+};
 use grammers_session::{BoxFuture, Session, SessionData};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -114,12 +116,11 @@ impl JsonFileSession {
 
     fn persist(&self, data: &SessionData) -> Result<(), JsonSessionError> {
         let persisted = PersistedSession::from(data);
-        let bytes =
-            serde_json::to_vec_pretty(&persisted).map_err(|e| JsonSessionError::Io(e.to_string()))?;
+        let bytes = serde_json::to_vec_pretty(&persisted)
+            .map_err(|e| JsonSessionError::Io(e.to_string()))?;
         let tmp = self.path.with_extension("json.tmp");
         {
-            let mut file =
-                File::create(&tmp).map_err(|e| JsonSessionError::Io(e.to_string()))?;
+            let mut file = File::create(&tmp).map_err(|e| JsonSessionError::Io(e.to_string()))?;
             file.write_all(&bytes)
                 .map_err(|e| JsonSessionError::Io(e.to_string()))?;
             let _ = file.sync_all();

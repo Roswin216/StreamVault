@@ -49,10 +49,13 @@ import {
   TransferDrawer,
 } from './components/InspectorAndPreview'
 import { SettingsView } from './components/SettingsView'
+import { UpdateDialog } from './components/UpdateDialog'
+import { WindowTitlebar } from './components/WindowTitlebar'
 import { MultiColorStorageBar, StorageOverviewView } from './components/StorageOverviewView'
 import { VaultModal } from './components/VaultModal'
 import { dict, fmtBytes, fmtDate, type Lang } from './i18n'
 import { applyAppearanceToDocument, buildAppIconSvgString } from './themeEngine'
+import { fetchLatestRelease, isNewerVersion, RELEASES_URL } from './updates'
 import type {
   AppSettings,
   BreadcrumbItem,
@@ -87,6 +90,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme_mode: 'dark',
   language: 'vi',
   liquid_glass: false,
+  mica_background: false,
   compact_layout: false,
   default_view: 'list',
   grid_columns: 4,
@@ -144,6 +148,9 @@ export default function App() {
   const [resumingKey, setResumingKey] = useState<string | null>(null)
   const [drawerDismissed, setDrawerDismissed] = useState(false)
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<{ version: string; notes: string } | null>(null)
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const autoUpdateChecked = useRef(false)
 
   // Popovers & Modals
   const [newMenuOpen, setNewMenuOpen] = useState(false)
@@ -216,6 +223,14 @@ export default function App() {
     api
       .getSettings()
       .then((s) => {
+        if ((s.theme_mode as string) === 'mica') {
+          s.theme_mode = 'dark'
+          s.mica_background = true
+          void api.updateSettings({
+            theme_mode: 'dark',
+            mica_background: true,
+          })
+        }
         setSettings(s)
         setViewMode(s.default_view === 'grid' ? 'grid' : 'list')
         if (s.app_lock_enabled) setPinLocked(true)
@@ -252,6 +267,40 @@ export default function App() {
       notify(e instanceof Error ? e.message : String(e), true)
     }
   }, [notify, loadStorageSummary])
+
+  const checkForUpdates = useCallback(async (manual = false) => {
+    if (!status?.version) {
+      if (manual) notify(lang === 'vi' ? 'Chưa lấy được phiên bản hiện tại.' : 'Current version is not available yet.', true)
+      return
+    }
+    setCheckingUpdates(true)
+    try {
+      const release = await fetchLatestRelease()
+      if (isNewerVersion(release.version, status.version)) {
+        setUpdateInfo(release)
+      } else if (manual) {
+        notify(lang === 'vi' ? 'Bạn đang dùng phiên bản mới nhất.' : 'You are already on the latest version.')
+      }
+    } catch (e) {
+      if (manual) {
+        notify(
+          lang === 'vi'
+            ? `Không thể kiểm tra cập nhật: ${e instanceof Error ? e.message : String(e)}`
+            : `Could not check for updates: ${e instanceof Error ? e.message : String(e)}`,
+          true
+        )
+      }
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }, [status?.version, lang, notify])
+
+  useEffect(() => {
+    if (status?.version && !autoUpdateChecked.current) {
+      autoUpdateChecked.current = true
+      void checkForUpdates()
+    }
+  }, [status?.version, checkForUpdates])
 
   const loadDrive = useCallback(async () => {
     if (
@@ -703,7 +752,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex h-screen flex-col overflow-hidden bg-background text-foreground ${
+      className={`flex h-screen flex-col overflow-hidden sv-app-shell bg-background text-foreground ${
         dragNodeId ? 'select-none' : ''
       }`}
       onClick={() => {
@@ -723,6 +772,8 @@ export default function App() {
           }
         }}
       />
+
+      <WindowTitlebar iconSvg={headerIconSvg} />
 
       {/* Top App Bar (Google Drive / senapati484/teledrive layout — flat on ambient canvas) */}
       <header className="sv-glass-bar flex h-15 shrink-0 items-center justify-between px-4">
@@ -1171,6 +1222,11 @@ export default function App() {
         {/* Main Inset Rounded File Sheet (Google Drive Signature Surface) */}
         <section
           className="sv-glass-surface relative mb-3 mr-3 flex flex-1 flex-col overflow-hidden rounded-[20px] border border-border bg-surface"
+          style={
+            settings.mica_background
+              ? { backgroundColor: 'transparent', borderColor: 'transparent' }
+              : undefined
+          }
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) {
               e.preventDefault()
@@ -1356,6 +1412,9 @@ export default function App() {
                 savedApiId={status?.saved_api_id}
                 vaults={status?.vaults ?? []}
                 activeVaultId={activeVaultId}
+                version={status?.version ?? '1.3.7'}
+                checkingUpdates={checkingUpdates}
+                onCheckUpdates={() => void checkForUpdates(true)}
                 onUpdateSettings={updateSettings}
                 onOpenAuth={() => setAuthOpen(true)}
                 onLogout={async () => {
@@ -2349,6 +2408,21 @@ export default function App() {
         >
           <span className="truncate">{draggedNodeName}</span>
         </div>
+      )}
+
+      {updateInfo && (
+        <UpdateDialog
+          lang={lang}
+          currentVersion={status?.version ?? '1.3.7'}
+          version={updateInfo.version}
+          notes={updateInfo.notes}
+          onLater={() => setUpdateInfo(null)}
+          onDownload={() => {
+            void api.openExternalUrl(RELEASES_URL).then(() => setUpdateInfo(null)).catch((e) => {
+              notify(e instanceof Error ? e.message : String(e), true)
+            })
+          }}
+        />
       )}
 
       {/* Material 3 Snackbar Toast */}

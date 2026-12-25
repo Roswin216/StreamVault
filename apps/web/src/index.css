@@ -146,18 +146,41 @@
   padding-bottom: 0.35rem;
 }
 
-/* Mica: Windows-style acrylic blur on root (e:\\background\\Background Mica config: light rgba(255,255,255,0.78), dark rgba(0,0,0,0.47)) */
+/* Mica: keep the app chrome transparent so the Windows desktop compositor supplies
+ * the blur/mica background; HTML/body/#root and the React shell are all cleared. */
 .mica,
-.mica body {
-  background: color-mix(in srgb, var(--background) 82%, transparent);
-  backdrop-filter: blur(24px) saturate(130%);
-  -webkit-backdrop-filter: blur(24px) saturate(130%);
+.mica body,
+.mica #root,
+.mica .sv-app-shell {
+  background: transparent !important;
 }
-.mica.dark,
-.mica.amoled,
-.mica.dark body,
-.mica.amoled body {
-  background: color-mix(in srgb, var(--background) 55%, transparent);
-  backdrop-filter: blur(32px) saturate(120%);
-  -webkit-backdrop-filter: blur(32px) saturate(120%);
+
+
+/* Mica: make the app's glass surfaces translucent so MicaForEveryone's backdrop
+ * (or the native Windows blur) shows through instead of painting an opaque sheet. */
+.mica .sv-glass-bar {
+  background: color-mix(in srgb, var(--background) 35%, transparent) !important;
+  backdrop-filter: blur(12px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(140%) !important;
+}
+.mica .sv-titlebar.sv-glass-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.mica .sv-glass-surface {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+/* Mica + Liquid Glass: layer a more visible frosted tint over the Mica backdrop
+ * so the toggle stays perceptible even when the Mica rules above are active. */
+.mica.liquid-glass .sv-glass-bar {
+  background: color-mix(in srgb, var(--background) 55%, transparent) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+}
+.mica.liquid-glass .sv-glass-surface {
+  background: color-mix(in srgb, var(--surface) 28%, transparent) !important;
+  backdrop-filter: blur(20px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
 }

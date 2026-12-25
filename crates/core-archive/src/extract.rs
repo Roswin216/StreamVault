@@ -107,7 +107,10 @@ struct SegmentSlice {
 }
 
 impl SegmentedReader {
-    pub fn from_manifest(manifest_path: &Path, verify_hashes: bool) -> Result<(Self, ArchiveManifest)> {
+    pub fn from_manifest(
+        manifest_path: &Path,
+        verify_hashes: bool,
+    ) -> Result<(Self, ArchiveManifest)> {
         Self::from_manifest_with_passphrase(manifest_path, verify_hashes, None)
     }
 
@@ -117,9 +120,7 @@ impl SegmentedReader {
         passphrase: Option<&str>,
     ) -> Result<(Self, ArchiveManifest)> {
         let manifest = ArchiveManifest::load_from_file(manifest_path)?;
-        let base_dir = manifest_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."));
+        let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
 
         let crypto = match (&manifest.encryption, passphrase) {
             (Some(enc_meta), Some(pass)) => Some(SegmentCrypto::from_meta(pass, enc_meta)?),
@@ -256,9 +257,7 @@ impl SegmentedReader {
         if pos >= self.total_len || self.segments.is_empty() {
             return None;
         }
-        let idx = self
-            .segments
-            .partition_point(|s| s.offset + s.size <= pos);
+        let idx = self.segments.partition_point(|s| s.offset + s.size <= pos);
         if idx < self.segments.len() {
             Some(idx)
         } else {
@@ -448,9 +447,7 @@ pub fn join_segments_from_manifest_with_passphrase(
 }
 
 /// Parse the ZIP64 Central Directory from any `Read + Seek` source.
-pub fn parse_central_directory<R: Read + Seek>(
-    reader: &mut R,
-) -> Result<(Vec<ParsedEntry>, bool)> {
+pub fn parse_central_directory<R: Read + Seek>(reader: &mut R) -> Result<(Vec<ParsedEntry>, bool)> {
     let total_len = reader.seek(SeekFrom::End(0))?;
     if total_len < 22 {
         return Err(ArchiveError::CorruptArchive(
@@ -694,12 +691,7 @@ pub fn verify_zip64_reader<R: Read + Seek>(reader: &mut R) -> Result<VerifyRepor
             continue;
         }
 
-        let (actual_crc, actual_len) = stream_decode_entry(
-            reader,
-            entry,
-            &mut buf,
-            io::sink(),
-        )?;
+        let (actual_crc, actual_len) = stream_decode_entry(reader, entry, &mut buf, io::sink())?;
 
         if actual_crc != entry.crc32 {
             return Err(ArchiveError::CrcMismatch {
