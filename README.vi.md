@@ -20,8 +20,6 @@
 
 </div>
 
-> **Điểm mới ở `v1.0.6`** *(thay thế tag `v1.3.7` bị đánh nhầm)*: Thanh tiêu đề Windows Mica/Acrylic liền mạch không viền đen, đồng bộ icon app native, kiểm tra cập nhật trong ứng dụng, sửa lỗi cộng dồn checkpoint & bấm Tạm dừng báo `failed`, tự tải bù `FILE_PART_MISSING`, khóa PIN **PBKDF2-HMAC-SHA256** kèm chống dò mã, mã hóa session bằng **Windows DPAPI**, bảo vệ Axum API nội bộ bằng `Host`/`Origin` + token ngẫu nhiên, và kiểm tra chặn ZIP Slip / tên thiết bị Windows. Chi tiết tại [CHANGELOG.vi.md](./CHANGELOG.vi.md).
-
 StreamVault kết hợp trải nghiệm ổ đĩa đám mây kiểu Google Drive (kéo-thả thư mục, đa kho lưu trữ, xem trước ảnh/video HTTP 206 Range, đăng nhập Telegram QR/OTP, tổng quan bộ nhớ đa màu, tùy biến giao diện Material 3 sâu) với chế độ **Tải tệp/thư mục không nén** (tương thích 2 chiều với [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) & [`senapati484/teledrive`](https://github.com/senapati484/teledrive)) và động cơ **Zero-Disk Streaming ZIP64** chuyên sao lưu thư mục 100+ GB trên máy Windows ít dung lượng trống mà vẫn giữ nguyên **100% metadata NTFS** (`CreationTime`, `LastWriteTime`, `LastAccessTime` chính xác 100 ns, thuộc tính ẩn/hệ thống, thư mục rỗng và đường dẫn dài `\\?\` > 260 ký tự).
 
 ## Hình ảnh thực tế

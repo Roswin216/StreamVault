@@ -20,8 +20,6 @@
 
 </div>
 
-> **What's new in `v1.0.6`** *(replaces accidental `v1.3.7` tag)*: Seamless borderless Windows Mica/Acrylic titlebar, native app icon sync, in-app GitHub release checker, checkpoint double-counting & pause-as-failed fixes, automatic `FILE_PART_MISSING` part repair, **PBKDF2-HMAC-SHA256** PIN lock with brute-force lockout, **Windows DPAPI** session encryption, loopback `Host`/`Origin` + session-token API guard, and hardened ZIP Slip / reserved-name extraction checks. See [CHANGELOG.md](./CHANGELOG.md).
-
 StreamVault combines a Google-Drive-style visual workspace (drag-and-drop folders, multi-vaults, instant HTTP 206 media streaming, QR/OTP Telegram sign-in, multi-category storage overview, deep Material 3 theming) with **Direct Uncompressed Upload** (2-way compatible with [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) & [`senapati484/teledrive`](https://github.com/senapati484/teledrive)) and a **Zero-Disk Streaming ZIP64** pipeline built specifically for backing up 100+ GB local folders on low-disk-space Windows machines while keeping **100% of NTFS metadata** (`CreationTime`, `LastWriteTime`, `LastAccessTime` at 100-ns precision, Win32 attributes, empty folders, and `\\?\` paths > 260 chars).
 
 ## Screenshots
