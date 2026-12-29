@@ -551,7 +551,7 @@ export function TransferDrawer({
                 {/* Accurate overall progress bar */}
                 <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
                   <div
-                    className={`h-full transition-all duration-300 ${
+                    className={`h-full transition-[width] duration-150 ease-out ${
                       job.state === 'failed' || job.state === 'cancelled'
                         ? 'bg-destructive'
                         : job.state === 'completed'

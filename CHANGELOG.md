@@ -6,16 +6,24 @@ All notable milestones in **StreamVault** are documented chronologically here so
 
 ---
 
-## [v1.0.6] - 2026-12-29 — Checkpoint & Upload Reliability, Security Hardening & Seamless Windows Frame
+## [v1.0.7] - 2026-12-29 — Orphan Segment Cleaner, Refined Mica Layering, Smoothness & Security Hardening
 
-> **Note:** An earlier `v1.3.7` tag was published with the wrong version number and replaced by **`v1.0.6`** (with additional bug fixes and security hardening below).
+> **Note:** Includes all changes from `v1.0.6` (which replaced the earlier accidental `v1.3.7` tag) plus orphan segment cleanup, inverted Mica layering, tighter desktop corner radii, and UI/desktop smoothness optimizations.
 
 ### Added
+- **Telegram Orphan Segment Scanner & Cleaner (`core-telegram`, `apps/server/src/routes.rs`, `StorageOverviewView.tsx`)**: Added `POST /api/vaults/{vault_id}/orphans/scan` and `POST /api/vaults/{vault_id}/orphans/delete` to find and remove leftover internal StreamVault segment/manifest messages (`[StreamVault]`, `[StreamVault Manifest]`, `[SV-E2EE-V1] seg:`, `[SV-E2EE-V1] file`) from failed/retried uploads. Regular media, `td1:` (TeleDrive) captions, Senapati indexes, and catalog snapshots are never touched.
+- **2-layer safety guard & active-job lock for orphan cleanup**: Messages referenced by any Drive node (active or trashed), `pinned_catalog_msg_id`, or saved local checkpoint are disabled in the UI and filtered out server-side. Deleting orphans is also blocked with `409 Conflict` while the target vault has a running upload/backup job.
+- **Delete checkpoint with optional Telegram cleanup (`App.tsx`, `routes.rs`)**: Deleting a paused checkpoint now offers **Local only** or **Delete + N TG segs** (`DELETE /api/checkpoints/{job_key}?delete_remote=true`) with the same server-side protection against deleting referenced catalog messages.
 - **Seamless borderless titlebar (`apps/desktop` + `WindowTitlebar.tsx`)**: Replaces Windows 10's opaque black caption bar and protruding side frame with a unified `30px` Acrylic/Mica titlebar while keeping native Aero Snap, drop shadow, maximize work-area sizing, double-click maximize/restore, right-click system menu, and 8-direction resize handles.
 - **Independent Windows Mica / Acrylic toggle**: Uses native `DWMWA_SYSTEMBACKDROP_TYPE` on Windows 11 and falls back to `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) on Windows 10.
 - **Native window & taskbar icon sync**: Changing the app icon in Appearance updates both the window icon and Windows taskbar icon via IPC.
 - **In-app update checker**: Automatically checks GitHub Releases on launch (silently ignoring offline/rate-limit errors) and supports manual checks with a release-notes dialog.
 - **Community & security docs**: Added `SECURITY.md` and `CONTRIBUTING.md`, updated README wording (`Pure-Rust Core + React 19 / TypeScript UI`), `api_id`/`api_hash` CLI guide, SHA-256 verification steps, interop baseline notes, and `FLOOD_WAIT` guidance.
+
+### Improved
+- **Refined inverted Mica layering (`apps/web/src/index.css`, `App.tsx`)**: Outer frame (titlebar, header, left sidebar, right/bottom margin) is now darker and seamless via a single spread shadow around the workspace sheet, while the inner workspace sheet is more translucent so the blurred Acrylic/Mica backdrop glows softly inside.
+- **Tighter native Windows desktop corner scale**: Reduced oversized corner radii (`3xl/2xl/xl/lg/md` to `12/10/8/6/4px`) and switched primary frame, search bar, sidebar items, `+ New` button, and action buttons to crisper `rounded-lg` / `rounded-xl` geometry.
+- **UI & desktop smoothness**: Removed redundant double `backdrop-filter: blur()` on `.mica .sv-glass-bar`, stopped calling `SetWindowCompositionAttribute` and `evaluate_script` on every drag-resize pixel tick, cached Mica/icon IPC updates in `themeEngine.ts`, stopped SSE progress ticks from reopening a dismissed floating drawer, switched search-hit lookup to a memoized `Map`, and narrowed heavy `transition-all` rules to targeted `transition-[width]` / `transition-colors`.
 
 ### Security
 - **App PIN Lock (`apps/server/src/settings.rs`)**: Upgraded from static-salt SHA-256 to **PBKDF2-HMAC-SHA256** (`600,000` iterations, random 16-byte per-PIN salt, constant-time verify) with automatic migration from legacy hashes and exponential brute-force lockout after 5 consecutive failed attempts.

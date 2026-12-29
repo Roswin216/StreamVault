@@ -10,6 +10,7 @@ import type {
   DriveStats,
   FsBrowseResponse,
   JobInfo,
+  OrphanScanReport,
   PhoneCodeStartResponse,
   QrPollResponse,
   SearchHit,
@@ -90,6 +91,16 @@ export const api = {
     ),
   syncScan: (vaultId: string) =>
     jsonReq<ChannelScanReport>(`/api/vaults/${vaultId}/sync/scan`, 'POST'),
+  scanOrphans: (vaultId: string, limit?: number) =>
+    jsonReq<OrphanScanReport>(`/api/vaults/${vaultId}/orphans/scan`, 'POST', {
+      limit: limit ?? undefined,
+    }),
+  deleteOrphans: (vaultId: string, messageIds: number[]) =>
+    jsonReq<{ ok: boolean; deleted_count: number; skipped_protected: number }>(
+      `/api/vaults/${vaultId}/orphans/delete`,
+      'POST',
+      { message_ids: messageIds }
+    ),
   emptyTrash: (vaultId: string) =>
     jsonReq<{ ok: boolean; deleted_messages: number }>(
       `/api/vaults/${vaultId}/empty-trash`,
@@ -227,6 +238,9 @@ export const api = {
     jsonReq<JobInfo>(`/api/checkpoints/${encodeURIComponent(jobKey)}/resume`, 'POST', {
       passphrase: passphrase || undefined,
     }),
-  deleteCheckpoint: (jobKey: string) =>
-    req<{ ok: boolean }>(`/api/checkpoints/${encodeURIComponent(jobKey)}`, { method: 'DELETE' }),
+  deleteCheckpoint: (jobKey: string, deleteRemote = false) =>
+    req<{ ok: boolean; deleted_remote?: number }>(
+      `/api/checkpoints/${encodeURIComponent(jobKey)}${deleteRemote ? '?delete_remote=true' : ''}`,
+      { method: 'DELETE' }
+    ),
 }

@@ -23,6 +23,7 @@ import type { Lang } from '../i18n'
 import { fmtBytes } from '../i18n'
 import type {
   DriveNode,
+  OrphanScanReport,
   StorageCategorySlice,
   StorageOverviewResponse,
 } from '../types'
@@ -87,7 +88,7 @@ export function MultiColorStorageBar({
           <div
             key={s.id}
             style={{ width: `${widthPct}%`, backgroundColor: meta.color }}
-            className="h-full rounded-full transition-all duration-300"
+            className="h-full rounded-full transition-[width] duration-200 ease-out"
             title={`${meta.labelVi}: ${fmtBytes(s.bytes)} (${s.percentage.toFixed(1)}%)`}
           />
         )
@@ -111,6 +112,9 @@ export function StorageOverviewView({
   const [data, setData] = useState<StorageOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [orphanVault, setOrphanVault] = useState<{ id: string; name: string } | null>(null)
+  const [orphanReport, setOrphanReport] = useState<OrphanScanReport | null>(null)
+  const [selectedOrphanIds, setSelectedOrphanIds] = useState<Set<number>>(new Set())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -172,6 +176,54 @@ export function StorageOverviewView({
     }
   }
 
+  const handleScanOrphans = async (vaultId: string, vaultName: string, silent = false) => {
+    setBusyAction(`orphan-scan:${vaultId}`)
+    setOrphanVault({ id: vaultId, name: vaultName })
+    try {
+      const report = await api.scanOrphans(vaultId)
+      setOrphanReport(report)
+      setSelectedOrphanIds(
+        new Set(report.items.filter((i) => !i.in_checkpoint).map((i) => i.message_id))
+      )
+      if (!silent) {
+        onNotify(
+          isVi
+            ? `Đã quét ${report.messages_scanned} tin: tìm thấy ${report.orphan_count} mảnh rác (${fmtBytes(report.orphan_bytes)})`
+            : `Scanned ${report.messages_scanned} messages: found ${report.orphan_count} orphan segments (${fmtBytes(report.orphan_bytes)})`
+        )
+      }
+    } catch (e) {
+      setOrphanReport(null)
+      onNotify(e instanceof Error ? e.message : String(e), true)
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleDeleteSelectedOrphans = async () => {
+    if (!orphanVault || selectedOrphanIds.size === 0) return
+    setBusyAction(`orphan-del:${orphanVault.id}`)
+    try {
+      const ids = Array.from(selectedOrphanIds)
+      const res = await api.deleteOrphans(orphanVault.id, ids)
+      onNotify(
+        isVi
+          ? `Đã xóa ${res.deleted_count} mảnh rác trên Telegram${
+              res.skipped_protected > 0 ? ` (bỏ qua ${res.skipped_protected} mục được bảo vệ)` : ''
+            }`
+          : `Deleted ${res.deleted_count} orphan segments on Telegram${
+              res.skipped_protected > 0 ? ` (skipped ${res.skipped_protected} protected)` : ''
+            }`
+      )
+      await handleScanOrphans(orphanVault.id, orphanVault.name, true)
+      await load()
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e), true)
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-6">
       {/* Header + Scope Switcher */}
@@ -213,7 +265,7 @@ export function StorageOverviewView({
           <button
             onClick={() => void load()}
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium hover:bg-hover"
+            className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-hover"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {isVi ? 'Làm mới' : 'Refresh'}
@@ -452,21 +504,36 @@ export function StorageOverviewView({
                     {fmtBytes(totalVaultBytes)}
                   </div>
                   {v.kind !== 'local_segments' && telegramAuthorized && (
-                    <button
-                      onClick={async () => {
-                        setBusyAction(`scan:${v.vault_id}`)
-                        try {
-                          await onScanChannel(v.vault_id)
-                          await load()
-                        } finally {
-                          setBusyAction(null)
-                        }
-                      }}
-                      disabled={busyAction === `scan:${v.vault_id}`}
-                      className="rounded-full border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-hover"
-                    >
-                      {isVi ? 'Quét kênh' : 'Scan'}
-                    </button>
+                    <>
+                      <button
+                        onClick={() => void handleScanOrphans(v.vault_id, v.name)}
+                        disabled={busyAction === `orphan-scan:${v.vault_id}`}
+                        className="rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-amber-500 hover:bg-hover disabled:opacity-50"
+                      >
+                        {busyAction === `orphan-scan:${v.vault_id}`
+                          ? isVi
+                            ? 'Đang quét...'
+                            : 'Scanning...'
+                          : isVi
+                            ? 'Dọn mảnh rác'
+                            : 'Clean Orphans'}
+                      </button>
+                      <button
+                        onClick={async () => {
+                          setBusyAction(`scan:${v.vault_id}`)
+                          try {
+                            await onScanChannel(v.vault_id)
+                            await load()
+                          } finally {
+                            setBusyAction(null)
+                          }
+                        }}
+                        disabled={busyAction === `scan:${v.vault_id}`}
+                        className="rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-hover"
+                      >
+                        {isVi ? 'Quét kênh' : 'Scan'}
+                      </button>
+                    </>
                   )}
                   <button
                     onClick={() => onSelectVault(v.vault_id)}
@@ -480,6 +547,162 @@ export function StorageOverviewView({
             )
           })}
         </div>
+
+        {/* Orphan Telegram Segments Scanner & Cleaner Panel */}
+        {orphanVault && orphanReport && (
+          <div className="mt-4 space-y-3 rounded-2xl border border-amber-500/30 bg-muted/50 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium text-foreground">
+                  {isVi
+                    ? `Kết quả quét mảnh dở trên "${orphanVault.name}"`
+                    : `Orphan Segment Scan on "${orphanVault.name}"`}
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {isVi
+                    ? `Đã quét ${orphanReport.messages_scanned} tin nhắn · `
+                    : `Scanned ${orphanReport.messages_scanned} messages · `}
+                  <strong className="text-amber-500">
+                    {orphanReport.orphan_count} {isVi ? 'mảnh rác' : 'orphans'} (
+                    {fmtBytes(orphanReport.orphan_bytes)})
+                  </strong>
+                  {orphanReport.checkpoint_count > 0 && (
+                    <>
+                      {' · '}
+                      <span className="text-primary">
+                        {orphanReport.checkpoint_count}{' '}
+                        {isVi ? 'mảnh thuộc checkpoint (được bảo vệ)' : 'in checkpoint (protected)'}{' '}
+                        ({fmtBytes(orphanReport.checkpoint_bytes)})
+                      </span>
+                    </>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {isVi
+                    ? 'Chỉ liệt kê tin nhắn nội bộ StreamVault không gắn với tệp/backup nào trong danh mục. Không bao giờ đụng tới ảnh/video thường, td1: (TeleDrive) hay snapshot catalog.'
+                    : 'Only lists internal StreamVault segment messages not referenced by any catalog node. Regular files, td1: captions, and catalog snapshots are never touched.'}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setOrphanVault(null)
+                  setOrphanReport(null)
+                  setSelectedOrphanIds(new Set())
+                }}
+                className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-hover"
+              >
+                {isVi ? 'Đóng' : 'Close'}
+              </button>
+            </div>
+
+            {orphanReport.items.length === 0 ? (
+              <div className="rounded-xl bg-card/60 px-3 py-4 text-center text-xs text-muted-foreground">
+                {isVi
+                  ? 'Không tìm thấy mảnh StreamVault dư thừa nào trong kênh.'
+                  : 'No leftover StreamVault segments found in this channel.'}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      onClick={() =>
+                        setSelectedOrphanIds(
+                          new Set(
+                            orphanReport.items
+                              .filter((i) => !i.in_checkpoint)
+                              .map((i) => i.message_id)
+                          )
+                        )
+                      }
+                      className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-hover"
+                    >
+                      {isVi ? 'Chọn tất cả mảnh rác' : 'Select all orphans'}
+                    </button>
+                    <button
+                      onClick={() => setSelectedOrphanIds(new Set())}
+                      className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-hover"
+                    >
+                      {isVi ? 'Bỏ chọn' : 'Clear selection'}
+                    </button>
+                  </div>
+                  <button
+                    disabled={
+                      selectedOrphanIds.size === 0 || busyAction === `orphan-del:${orphanVault.id}`
+                    }
+                    onClick={() => void handleDeleteSelectedOrphans()}
+                    className="rounded-lg bg-destructive px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
+                  >
+                    {busyAction === `orphan-del:${orphanVault.id}`
+                      ? isVi
+                        ? 'Đang xóa...'
+                        : 'Deleting...'
+                      : isVi
+                        ? `Xóa ${selectedOrphanIds.size} mảnh đã chọn trên Telegram`
+                        : `Delete ${selectedOrphanIds.size} selected on Telegram`}
+                  </button>
+                </div>
+
+                <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-card/70">
+                  {orphanReport.items.map((item) => {
+                    const checked = selectedOrphanIds.has(item.message_id)
+                    const dateStr = new Date(item.uploaded_at * 1000).toLocaleString()
+                    return (
+                      <label
+                        key={item.message_id}
+                        className={`flex items-center justify-between gap-3 px-3 py-2 text-xs ${
+                          item.in_checkpoint ? 'opacity-65' : 'cursor-pointer hover:bg-hover/60'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            disabled={item.in_checkpoint}
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedOrphanIds((prev) => {
+                                const next = new Set(prev)
+                                if (e.target.checked) next.add(item.message_id)
+                                else next.delete(item.message_id)
+                                return next
+                              })
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate font-mono font-medium">
+                                {item.file_name}
+                              </span>
+                              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {item.kind}
+                                {item.seg_index !== undefined && item.seg_index !== null
+                                  ? ` #${item.seg_index}`
+                                  : ''}
+                              </span>
+                              {item.in_checkpoint && (
+                                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                                  {isVi
+                                    ? `Checkpoint: ${item.checkpoint_name}`
+                                    : `Checkpoint: ${item.checkpoint_name}`}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              msg #{item.message_id} · {dateStr}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">
+                          {fmtBytes(item.size)}
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Largest Items */}
@@ -530,7 +753,7 @@ export function StorageOverviewView({
             <button
               disabled={busyAction === 'cache'}
               onClick={() => void handleClearCache()}
-              className="rounded-full border border-border px-3.5 py-1.5 text-xs font-medium hover:bg-hover"
+              className="rounded-lg border border-border px-3.5 py-1.5 text-xs font-medium hover:bg-hover"
             >
               {isVi ? 'Dọn bộ nhớ đệm tạm' : 'Clear Temp Cache'}
             </button>

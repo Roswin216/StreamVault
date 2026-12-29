@@ -76,6 +76,69 @@ pub struct ChannelScanReport {
     pub total_added: usize,
 }
 
+/// A StreamVault segment/manifest message on Telegram that is not referenced by any catalog node.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrphanSegmentItem {
+    pub message_id: i32,
+    pub file_name: String,
+    pub size: u64,
+    pub uploaded_at: i64,
+    /// `"zip64_segment"` | `"e2ee_segment"` | `"e2ee_file"` | `"manifest"`
+    pub kind: String,
+    pub seg_index: Option<u32>,
+    pub sha256: Option<String>,
+    /// `true` if still referenced by a local resumable checkpoint (protected by default).
+    pub in_checkpoint: bool,
+    pub checkpoint_name: Option<String>,
+}
+
+/// Result returned by [`TelegramService::scan_orphan_segments`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OrphanScanReport {
+    pub messages_scanned: usize,
+    pub orphan_count: usize,
+    pub orphan_bytes: u64,
+    pub checkpoint_count: usize,
+    pub checkpoint_bytes: u64,
+    pub items: Vec<OrphanSegmentItem>,
+}
+
+/// Parse StreamVault-internal segment/manifest/E2EE captions.
+/// Returns `(kind, seg_index, sha256)` or `None` for regular files, catalog snapshots, or TeleDrive items.
+pub fn parse_sv_segment_caption(text: &str) -> Option<(&'static str, Option<u32>, Option<String>)> {
+    let trimmed = text.trim();
+    if trimmed.contains("[StreamVault Catalog Snapshot]") {
+        return None;
+    }
+    let kind = if trimmed.starts_with("[StreamVault Manifest]") {
+        "manifest"
+    } else if trimmed.starts_with("[StreamVault]") {
+        "zip64_segment"
+    } else if trimmed.starts_with("[SV-E2EE-V1] seg:") {
+        "e2ee_segment"
+    } else if trimmed.starts_with("[SV-E2EE-V1] file") {
+        "e2ee_file"
+    } else {
+        return None;
+    };
+    let mut seg_index = None;
+    let mut sha256 = None;
+    for line in trimmed.lines() {
+        for part in line.split_whitespace() {
+            if let Some(rest) = part.strip_prefix("seg:") {
+                if let Ok(idx) = rest.parse::<u32>() {
+                    seg_index = Some(idx);
+                }
+            } else if let Some(rest) = part.strip_prefix("sha256:") {
+                if !rest.is_empty() {
+                    sha256 = Some(rest.to_string());
+                }
+            }
+        }
+    }
+    Some((kind, seg_index, sha256))
+}
+
 /// Result of Step 1 (`verify_and_save_credentials`), verifying `(api_id, api_hash)` live against
 /// Telegram before advancing to Phone / QR login.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1278,6 +1341,102 @@ impl TelegramService {
         Ok(deleted)
     }
 
+    /// Scan a Telegram vault for leftover StreamVault segment/manifest/E2EE messages that are NOT
+    /// referenced by any Drive node (active or trashed) or pinned catalog snapshot.
+    /// Messages referenced by a saved local checkpoint are reported separately with `in_checkpoint = true`.
+    pub async fn scan_orphan_segments(
+        &self,
+        catalog: &CatalogStore,
+        vault: &Vault,
+        limit: usize,
+    ) -> Result<OrphanScanReport> {
+        let (client, _, _) = self.ensure_connected().await?;
+        let peer = self.resolve_and_heal_vault_peer(catalog, vault).await?;
+        let cap = limit.clamp(50, 5000);
+
+        let mut live_msg_ids: HashSet<i32> = HashSet::new();
+        if let Some(pinned_id) = vault.pinned_catalog_msg_id {
+            live_msg_ids.insert(pinned_id);
+        }
+        for node in catalog.list_all_nodes_in_vault(&vault.id) {
+            for seg in &node.segments {
+                if let Some(mid) = seg.telegram_msg_id {
+                    live_msg_ids.insert(mid);
+                }
+            }
+        }
+
+        let mut cp_msg_map: HashMap<i32, String> = HashMap::new();
+        for cp in catalog.list_checkpoints() {
+            if cp.vault_id != vault.id {
+                continue;
+            }
+            for seg in cp.uploaded_segments.values() {
+                if let Some(mid) = seg.telegram_msg_id {
+                    cp_msg_map.insert(mid, cp.archive_name.clone());
+                }
+            }
+        }
+
+        let mut report = OrphanScanReport::default();
+        let mut iter = client.iter_messages(peer).limit(cap);
+        while let Some(msg) = iter
+            .next()
+            .await
+            .map_err(|e| TelegramError::Rpc(e.to_string()))?
+        {
+            report.messages_scanned += 1;
+            let mid = msg.id();
+            if live_msg_ids.contains(&mid) {
+                continue;
+            }
+            let Some((kind, seg_index, sha256)) = parse_sv_segment_caption(msg.text()) else {
+                continue;
+            };
+            let Some(media) = msg.media() else {
+                continue;
+            };
+            let (file_name, size) = match media {
+                Media::Document(doc) => {
+                    let n = doc
+                        .name()
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("segment_{mid}.bin"));
+                    (n, doc.size().unwrap_or(0) as u64)
+                }
+                _ => continue,
+            };
+            let cp_name = cp_msg_map.get(&mid).cloned();
+            let in_checkpoint = cp_name.is_some();
+            if in_checkpoint {
+                report.checkpoint_count += 1;
+                report.checkpoint_bytes = report.checkpoint_bytes.saturating_add(size);
+            } else {
+                report.orphan_count += 1;
+                report.orphan_bytes = report.orphan_bytes.saturating_add(size);
+            }
+            report.items.push(OrphanSegmentItem {
+                message_id: mid,
+                file_name,
+                size,
+                uploaded_at: msg.date().as_second(),
+                kind: kind.to_string(),
+                seg_index,
+                sha256,
+                in_checkpoint,
+                checkpoint_name: cp_name,
+            });
+        }
+
+        report.items.sort_by(|a, b| {
+            b.uploaded_at
+                .cmp(&a.uploaded_at)
+                .then_with(|| b.message_id.cmp(&a.message_id))
+        });
+        Ok(report)
+    }
+
     // ---------- Cross-App TeleDrive Interop (Mahmud0808 + senapati484 + StreamVault) ----------
 
     /// Scan a Telegram channel/Saved Messages and import files & folders uploaded by:
@@ -1886,5 +2045,34 @@ mod tests {
         assert_eq!(valid.api_id, 28471920);
         assert_eq!(valid.api_hash, "0123456789abcdef0123456789abcdef");
         assert_eq!(mask_api_hash(&valid.api_hash), "0123••••••••cdef");
+    }
+
+    #[test]
+    fn parses_streamvault_orphan_segment_captions() {
+        assert_eq!(
+            parse_sv_segment_caption(
+                "[StreamVault] backup.zip.003\nseg:3\noffset:2147483648\nsha256:abcdef"
+            ),
+            Some(("zip64_segment", Some(3), Some("abcdef".into())))
+        );
+        assert_eq!(
+            parse_sv_segment_caption("[SV-E2EE-V1] seg:12\nsha256:deadbeef"),
+            Some(("e2ee_segment", Some(12), Some("deadbeef".into())))
+        );
+        assert_eq!(
+            parse_sv_segment_caption("[SV-E2EE-V1] file\nsha256:001122"),
+            Some(("e2ee_file", None, Some("001122".into())))
+        );
+        assert_eq!(
+            parse_sv_segment_caption("[StreamVault Manifest] backup.manifest.json"),
+            Some(("manifest", None, None))
+        );
+        assert_eq!(
+            parse_sv_segment_caption("[StreamVault Catalog Snapshot]\nupdated_at:123"),
+            None
+        );
+        assert_eq!(parse_sv_segment_caption("td1:{\"id\":\"1\"}"), None);
+        assert_eq!(parse_sv_segment_caption("teledrive_index gz:..."), None);
+        assert_eq!(parse_sv_segment_caption("normal photo caption"), None);
     }
 }

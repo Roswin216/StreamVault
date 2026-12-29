@@ -315,6 +315,27 @@ export interface ChannelScanReport {
   total_added: number
 }
 
+export interface OrphanSegmentItem {
+  message_id: number
+  file_name: string
+  size: number
+  uploaded_at: number
+  kind: 'zip64_segment' | 'e2ee_segment' | 'e2ee_file' | 'manifest' | string
+  seg_index?: number | null
+  sha256?: string | null
+  in_checkpoint: boolean
+  checkpoint_name?: string | null
+}
+
+export interface OrphanScanReport {
+  messages_scanned: number
+  orphan_count: number
+  orphan_bytes: number
+  checkpoint_count: number
+  checkpoint_bytes: number
+  items: OrphanSegmentItem[]
+}
+
 export type AppIconId =
   | 'classic'
   | 'light'

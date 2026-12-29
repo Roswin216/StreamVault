@@ -6,16 +6,24 @@ Tất cả các mốc phát triển quan trọng của **StreamVault** được 
 
 ---
 
-## [v1.0.6] - 2026-12-29 — Sửa lỗi Checkpoint & Upload, tăng cường bảo mật & thanh tiêu đề liền mạch
+## [v1.0.7] - 2026-12-29 — Dọn mảnh rác Telegram, tối ưu lớp Mica/độ mượt, giảm bo góc & tăng cường bảo mật
 
-> **Lưu ý:** Tag `v1.3.7` trước đó bị đánh nhầm số phiên bản và được thay thế bằng **`v1.0.6`** (kèm toàn bộ bản vá lỗi và bảo mật dưới đây).
+> **Lưu ý:** Bao gồm toàn bộ thay đổi từ `v1.0.6` (thay thế tag `v1.3.7` trước đó bị đánh nhầm) kèm tính năng quét/dọn mảnh dở Telegram, đảo lớp Mica, giảm bo góc và tối ưu độ mượt.
 
 ### Tính năng mới
+- **Quét & dọn mảnh dở trên Telegram (`core-telegram`, `apps/server/src/routes.rs`, `StorageOverviewView.tsx`)**: Thêm `POST /api/vaults/{vault_id}/orphans/scan` và `POST /api/vaults/{vault_id}/orphans/delete` để tìm và xóa các tin nhắn mảnh/manifest nội bộ StreamVault (`[StreamVault]`, `[StreamVault Manifest]`, `[SV-E2EE-V1] seg:`, `[SV-E2EE-V1] file`) còn sót lại từ các lần upload lỗi. Không bao giờ đụng tới ảnh/video thường, caption `td1:` (TeleDrive), index Senapati hay catalog snapshot.
+- **Bảo vệ 2 lớp & khóa theo tác vụ đang chạy**: Mọi mảnh thuộc node trong catalog (kể cả Thùng rác), `pinned_catalog_msg_id` hoặc checkpoint đang lưu đều bị khóa checkbox ở UI và loại bỏ phía server. Server cũng trả `409 Conflict` nếu kho đó đang có tác vụ backup/upload chạy dở.
+- **Xóa checkpoint kèm tùy chọn dọn mảnh trên Telegram (`App.tsx`, `routes.rs`)**: Khi bấm xóa checkpoint tạm dừng, có thể chọn **Chỉ xóa trên máy** hoặc **Xóa cả N mảnh TG** (`DELETE /api/checkpoints/{job_key}?delete_remote=true`) với cùng cơ chế bảo vệ các `msg_id` còn tham chiếu trong catalog.
 - **Thanh tiêu đề liền mạch không viền đen (`apps/desktop` + `WindowTitlebar.tsx`)**: Thay thanh caption đen mặc định và viền lòi 2 bên trên Windows 10 bằng thanh tiêu đề `30px` dùng chung nền Acrylic/Mica, giữ nguyên Aero Snap, bóng đổ native, vùng làm việc maximize chuẩn, double-click phóng to/thu nhỏ, menu chuột phải hệ thống và vùng kéo resize 8 hướng.
 - **Công tắc nền Mica độc lập**: Dùng `DWMWA_SYSTEMBACKDROP_TYPE` native trên Windows 11 và tự fallback sang `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) trên Windows 10.
 - **Đồng bộ icon ứng dụng native**: Đổi App Icon trong Appearance sẽ cập nhật cả icon cửa sổ lẫn taskbar Windows qua IPC.
 - **Kiểm tra cập nhật trong ứng dụng**: Tự động kiểm tra GitHub Releases khi mở app (ẩn lỗi mạng/rate-limit ở chế độ nền) và hỗ trợ kiểm tra thủ công kèm hộp thoại ghi chú phát hành.
 - **Tài liệu bảo mật & cộng đồng**: Thêm `SECURITY.md` và `CONTRIBUTING.md`, cập nhật mô tả trung thực (`Lõi Pure Rust + Giao diện React 19 / TypeScript`), hướng dẫn lấy `api_id`/`api_hash` cho CLI, hướng dẫn kiểm tra `SHA256SUMS.txt`, lưu ý tương thích TeleDrive và `FLOOD_WAIT`.
+
+### Cải tiến
+- **Đảo ngược lớp Mica rõ ràng (`apps/web/src/index.css`, `App.tsx`)**: Khung ngoài (titlebar, header, sidebar, mép phải/dưới) tối đậm liền mạch không mối nối bằng một lớp `box-shadow` spread quanh vùng nội dung, trong khi vùng nội dung bên trong trong hơn để lớp Mica/Acrylic xuyên nhẹ ra.
+- **Giảm mật độ bo góc theo phong cách desktop Windows**: Hạ thang bo góc (`3xl/2xl/xl/lg/md` xuống `12/10/8/6/4px`) và chuyển khung chính, ô tìm kiếm, nút sidebar, `+ Tạo mới` và các nút hành động chính sang `rounded-lg` / `rounded-xl`.
+- **Tối ưu độ mượt UI & desktop**: Gỡ pass `backdrop-filter: blur()` kép trên `.mica .sv-glass-bar`, ngừng gọi `SetWindowCompositionAttribute` và `evaluate_script` trên mỗi pixel khi kéo resize, cache IPC Mica/icon trong `themeEngine.ts`, chặn SSE tự bật lại drawer đang thu gọn, chuyển tra cứu `searchHits` sang `Map` (`useMemo`), và thu gọn `transition-all` sang `transition-[width]` / `transition-colors`.
 
 ### Bảo mật
 - **Khóa mã PIN (`apps/server/src/settings.rs`)**: Nâng cấp từ SHA-256 salt tĩnh lên **PBKDF2-HMAC-SHA256** (`600,000` vòng, salt ngẫu nhiên 16 byte mỗi mã PIN, so sánh constant-time), tự nâng cấp hash cũ khi mở khóa thành công và khóa tạm theo cấp số nhân sau 5 lần nhập sai liên tiếp.

@@ -10,7 +10,7 @@
 
 **Zero-disk streaming ZIP64 Telegram Cloud Drive & NTFS-preserving backup engine — Pure-Rust Core (no C/SQLite) + React 19 / TypeScript UI.**
 
-[![Version](https://img.shields.io/badge/release-v1.0.6-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
+[![Version](https://img.shields.io/badge/release-v1.0.7-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
 [![Rust Core](https://img.shields.io/badge/Core-Pure%20Rust%20(No%20C%2FSQLite)-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![React 19](https://img.shields.io/badge/UI-React%2019%20%2B%20TypeScript-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![Windows Native](https://img.shields.io/badge/Windows-WebView2%20Native-0078D6?style=flat-square&logo=windows)](https://github.com/Roswin216/StreamVault/blob/main/apps/desktop/src/main.rs)
@@ -78,7 +78,7 @@ flowchart LR
   - **Native Windows App (`StreamVault.exe`)**: Standalone Win32 GUI application (`tao` + embedded WebView2 `wry`, seamless Windows 10/11 Mica/Acrylic borderless titlebar, native icon sync, zero CMD console window, in-process Axum HTTP/SSE + `Range` video streaming server).
   - **Security Hardening:** Loopback-only (`127.0.0.1`) ephemeral server with `Host` / `Origin` / `Sec-Fetch-Site` validation and random per-launch `HttpOnly; SameSite=Strict` session token, **PBKDF2-HMAC-SHA256** (`600,000` iterations + random salt + 5-attempt lockout) App PIN lock, **Windows DPAPI** session encryption, and ZIP Slip / Windows reserved-name / reparse-point extraction checks (see [SECURITY.md](./SECURITY.md)).
   - **Authentic Google Drive / TeleDrive Material 3 UI**: Expressive 9-section Settings (`Account`, `Backup`, `Storage`, `Appearance`, `Playback`, `Notifications`, `Security`, `Advanced`, `About`), **12 App Icons**, **10 Material 3 Theme Colors**, **4 Color Styles** (`Vibrant`, `Tonal`, `Expressive`, `Monochrome`), **Light / Dark / AMOLED / System**, **Windows Mica/Acrylic**, **Compact Layout**, and configurable grid columns.
-  - **Backward Compatibility:** Archives, manifests (`format_version: 1`, including legacy `100,000`-iteration PBKDF2 E2EE manifests), `SVEF01` files, and `catalog.json` snapshots from `v0.1.0–v0.2.5` remain readable and extractable in `v1.0.6`.
+  - **Backward Compatibility:** Archives, manifests (`format_version: 1`, including legacy `100,000`-iteration PBKDF2 E2EE manifests), `SVEF01` files, and `catalog.json` snapshots from `v0.1.0–v0.2.5` remain readable and extractable in `v1.0.7`.
   - Full development history is tracked in [CHANGELOG.md](./CHANGELOG.md).
 
 ## Workspace Layout
@@ -99,11 +99,11 @@ apps/
 
 ### 1. Download Pre-built Windows Binaries (Recommended)
 
-Download the latest **`StreamVault-v1.0.6-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
+Download the latest **`StreamVault-v1.0.7-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
 
 > **Verify checksum (SmartScreen note):** Release binaries are unsigned, so Windows SmartScreen may warn on first run. Compare against the `SHA256SUMS.txt` attached to every release:
 > ```powershell
-> Get-FileHash .\StreamVault-v1.0.6-windows-x64.zip -Algorithm SHA256
+> Get-FileHash .\StreamVault-v1.0.7-windows-x64.zip -Algorithm SHA256
 > ```
 
 Or after building from source, run:

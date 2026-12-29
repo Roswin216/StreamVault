@@ -66,6 +66,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/vaults/{vault_id}/sync/pull", post(sync_pull))
         .route("/api/vaults/{vault_id}/sync/scan", post(sync_scan_interop))
         .route(
+            "/api/vaults/{vault_id}/orphans/scan",
+            post(scan_vault_orphans),
+        )
+        .route(
+            "/api/vaults/{vault_id}/orphans/delete",
+            post(delete_vault_orphans),
+        )
+        .route(
             "/api/vaults/{vault_id}/empty-trash",
             post(empty_vault_trash),
         )
@@ -732,6 +740,114 @@ async fn sync_scan_interop(
     Ok(Json(report))
 }
 
+#[derive(Deserialize, Default)]
+struct ScanOrphansReq {
+    limit: Option<usize>,
+}
+
+async fn scan_vault_orphans(
+    State(state): State<AppState>,
+    Path(vault_id): Path<String>,
+    body: Option<Json<ScanOrphansReq>>,
+) -> ApiResult<Json<core_telegram::OrphanScanReport>> {
+    let vault = state
+        .catalog
+        .get_vault(&vault_id)
+        .map_err(|e| err_resp(StatusCode::NOT_FOUND, e.to_string()))?;
+    if vault.kind == VaultKind::LocalSegments {
+        return Ok(Json(core_telegram::OrphanScanReport::default()));
+    }
+    let configured = state.settings.get().channel_scan_limit;
+    let limit = body
+        .and_then(|b| b.limit)
+        .unwrap_or_else(|| configured.max(2000))
+        .clamp(50, 5000);
+    let report = state
+        .telegram
+        .scan_orphan_segments(&state.catalog, &vault, limit)
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(report))
+}
+
+#[derive(Deserialize)]
+struct DeleteOrphansReq {
+    message_ids: Vec<i32>,
+}
+
+async fn delete_vault_orphans(
+    State(state): State<AppState>,
+    Path(vault_id): Path<String>,
+    Json(req): Json<DeleteOrphansReq>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let vault = state
+        .catalog
+        .get_vault(&vault_id)
+        .map_err(|e| err_resp(StatusCode::NOT_FOUND, e.to_string()))?;
+    if vault.kind == VaultKind::LocalSegments {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "Local vault does not have remote Telegram segments",
+        ));
+    }
+    if state.jobs.has_running_job_for_vault(&vault.id) {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "Không thể xóa mảnh rác khi kho này đang có tác vụ sao lưu/tải lên đang chạy — hãy tạm dừng hoặc đợi hoàn tất trước.",
+        ));
+    }
+    // Safety guard: never allow deleting any message still referenced by a catalog node,
+    // pinned catalog snapshot, or saved checkpoint (active or paused).
+    let mut protected = std::collections::HashSet::<i32>::new();
+    if let Some(pinned) = vault.pinned_catalog_msg_id {
+        protected.insert(pinned);
+    }
+    for node in state.catalog.list_all_nodes_in_vault(&vault.id) {
+        for seg in &node.segments {
+            if let Some(mid) = seg.telegram_msg_id {
+                protected.insert(mid);
+            }
+        }
+    }
+    for cp in state.catalog.list_checkpoints() {
+        if cp.vault_id != vault.id {
+            continue;
+        }
+        for seg in cp.uploaded_segments.values() {
+            if let Some(mid) = seg.telegram_msg_id {
+                protected.insert(mid);
+            }
+        }
+    }
+    let mut allowed = Vec::new();
+    let mut skipped_protected = 0usize;
+    let mut seen = std::collections::HashSet::<i32>::new();
+    for mid in req.message_ids {
+        if mid <= 0 || !seen.insert(mid) {
+            continue;
+        }
+        if protected.contains(&mid) {
+            skipped_protected += 1;
+        } else {
+            allowed.push(mid);
+        }
+    }
+    let deleted_count = if allowed.is_empty() {
+        0
+    } else {
+        state
+            .telegram
+            .delete_messages(&state.catalog, &vault, &allowed)
+            .await
+            .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?
+    };
+    Ok(Json(json!({
+        "ok": true,
+        "deleted_count": deleted_count,
+        "skipped_protected": skipped_protected
+    })))
+}
+
 async fn empty_vault_trash(
     State(state): State<AppState>,
     Path(vault_id): Path<String>,
@@ -994,9 +1110,16 @@ async fn resume_checkpoint(
     Ok(Json(info))
 }
 
+#[derive(Deserialize, Default)]
+struct DeleteCheckpointQuery {
+    #[serde(default)]
+    delete_remote: bool,
+}
+
 async fn delete_checkpoint(
     State(state): State<AppState>,
     Path(job_key): Path<String>,
+    Query(query): Query<DeleteCheckpointQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if state.jobs.is_job_key_running(&job_key) {
         return Err(err_resp(
@@ -1004,11 +1127,46 @@ async fn delete_checkpoint(
             "Không thể xóa checkpoint của tác vụ đang chạy — hãy tạm dừng trước.",
         ));
     }
+    let mut deleted_remote = 0usize;
+    if query.delete_remote {
+        if let Some(cp) = state.catalog.get_checkpoint(&job_key) {
+            if let Ok(vault) = state.catalog.get_vault(&cp.vault_id) {
+                if vault.kind != VaultKind::LocalSegments {
+                    let mut live_ids = std::collections::HashSet::<i32>::new();
+                    if let Some(pinned) = vault.pinned_catalog_msg_id {
+                        live_ids.insert(pinned);
+                    }
+                    for node in state.catalog.list_all_nodes_in_vault(&vault.id) {
+                        for seg in &node.segments {
+                            if let Some(mid) = seg.telegram_msg_id {
+                                live_ids.insert(mid);
+                            }
+                        }
+                    }
+                    let remote_ids: Vec<i32> = cp
+                        .uploaded_segments
+                        .values()
+                        .filter_map(|s| s.telegram_msg_id)
+                        .filter(|mid| !live_ids.contains(mid))
+                        .collect();
+                    if !remote_ids.is_empty() {
+                        deleted_remote = state
+                            .telegram
+                            .delete_messages(&state.catalog, &vault, &remote_ids)
+                            .await
+                            .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
+                    }
+                }
+            }
+        }
+    }
     state
         .catalog
         .clear_checkpoint(&job_key)
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(
+        json!({ "ok": true, "deleted_remote": deleted_remote }),
+    ))
 }
 
 async fn clear_local_cache(State(state): State<AppState>) -> Json<serde_json::Value> {

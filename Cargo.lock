@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "core-archive"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "aes-gcm",
  "crc32fast",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "core-catalog"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "core-archive",
  "flate2",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "core-telegram"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "core-archive",
@@ -3391,7 +3391,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "streamvault-cli"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "clap",
  "core-archive",
@@ -3406,7 +3406,7 @@ dependencies = [
 
 [[package]]
 name = "streamvault-desktop"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3419,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "streamvault-server"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "axum",
  "core-archive",

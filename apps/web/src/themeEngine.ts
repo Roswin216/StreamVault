@@ -244,8 +244,10 @@ export function applyAppearanceToDocument(settings: Pick<
   if (settings.compact_layout) root.classList.add('compact-layout')
   if (settings.mica_background) root.classList.add('mica')
   if (window.__svSetMica) {
-    const wasEnabled = root.dataset.svMica === '1'
-    if (settings.mica_background || wasEnabled) window.__svSetMica(settings.mica_background)
+    if (lastAppliedMica !== settings.mica_background) {
+      lastAppliedMica = settings.mica_background
+      window.__svSetMica(settings.mica_background)
+    }
     root.dataset.svMica = settings.mica_background ? '1' : '0'
   }
 
@@ -276,24 +278,29 @@ export function applyAppearanceToDocument(settings: Pick<
     )
   }
 
-  // Update dynamic SVG favicon to reflect selected App Icon
-  const svg = buildAppIconSvgString(settings.app_icon)
-  const encoded = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
-  let link = document.querySelector<HTMLLinkElement>("link[rel='icon']")
-  if (!link) {
-    link = document.createElement('link')
-    link.rel = 'icon'
-    document.head.appendChild(link)
-  }
-  link.href = encoded
+  // Update dynamic SVG favicon only when the selected icon actually changes
+  if (lastAppliedIconId !== settings.app_icon) {
+    lastAppliedIconId = settings.app_icon
+    const svg = buildAppIconSvgString(settings.app_icon)
+    const encoded = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+    let link = document.querySelector<HTMLLinkElement>("link[rel='icon']")
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      document.head.appendChild(link)
+    }
+    link.href = encoded
 
-  // Push the selected icon into the native Windows titlebar/taskbar when available.
-  if (window.__svSetNativeIcon) {
-    const sequence = ++nativeIconSequence
-    void renderNativeIcon(svg, sequence)
+    // Push the selected icon into the native Windows titlebar/taskbar when available.
+    if (window.__svSetNativeIcon) {
+      const sequence = ++nativeIconSequence
+      void renderNativeIcon(svg, sequence)
+    }
   }
 }
 
+let lastAppliedMica: boolean | null = null
+let lastAppliedIconId: string | null = null
 let nativeIconSequence = 0
 
 async function renderNativeIcon(svg: string, sequence: number) {

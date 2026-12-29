@@ -558,6 +558,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut last_over_emit = Instant::now();
     let mut mica_enabled = false;
+    let mut last_maximized: Option<bool> = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -568,8 +569,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(DesktopEvent::Mica(enabled)) => {
-                mica_enabled = enabled;
-                apply_windows_mica(&window, enabled);
+                if mica_enabled != enabled {
+                    mica_enabled = enabled;
+                    apply_windows_mica(&window, enabled);
+                }
             }
             Event::UserEvent(DesktopEvent::WinAction(action)) => match action.as_str() {
                 "minimize" => window.set_minimized(true),
@@ -578,7 +581,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let maxed = win_frame::is_maximized(&window);
                     #[cfg(not(windows))]
                     let maxed = window.is_maximized();
-                    window.set_maximized(!maxed);
+                    let next = !maxed;
+                    window.set_maximized(next);
+                    last_maximized = Some(next);
                     emit_win_state(&window, &webview);
                 }
                 "close" => {
@@ -592,6 +597,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     win_frame::show_system_menu(&window);
                 }
                 "sync" => {
+                    #[cfg(windows)]
+                    let maxed = win_frame::is_maximized(&window);
+                    #[cfg(not(windows))]
+                    let maxed = window.is_maximized();
+                    last_maximized = Some(maxed);
                     emit_win_state(&window, &webview);
                 }
                 _ => {}
@@ -636,10 +646,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::Resized(_),
                 ..
             } => {
-                if mica_enabled {
-                    apply_windows_mica(&window, true);
+                #[cfg(windows)]
+                let maxed = win_frame::is_maximized(&window);
+                #[cfg(not(windows))]
+                let maxed = window.is_maximized();
+                // Avoid calling SetWindowCompositionAttribute / evaluate_script on every
+                // drag-resize pixel tick — only react when the maximized state flips.
+                if last_maximized != Some(maxed) {
+                    last_maximized = Some(maxed);
+                    emit_win_state(&window, &webview);
+                    if mica_enabled {
+                        apply_windows_mica(&window, true);
+                    }
                 }
-                emit_win_state(&window, &webview);
             }
             Event::UserEvent(DesktopEvent::DragDrop(drop_evt)) => match drop_evt {
                 DragDropEvent::Enter { paths, .. } => {

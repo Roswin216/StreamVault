@@ -10,7 +10,7 @@
 
 **Ổ đĩa đám mây Telegram & công cụ sao lưu Streaming ZIP64 không tốn ổ tạm, giữ nguyên 100% metadata Windows NTFS — Lõi Pure Rust (không C/SQLite) + Giao diện React 19 / TypeScript.**
 
-[![Phiên bản](https://img.shields.io/badge/release-v1.0.6-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
+[![Phiên bản](https://img.shields.io/badge/release-v1.0.7-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
 [![Rust Core](https://img.shields.io/badge/Lõi-Pure%20Rust%20(Không%20C%2FSQLite)-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![React 19](https://img.shields.io/badge/UI-React%2019%20%2B%20TypeScript-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![Windows Native](https://img.shields.io/badge/Windows-WebView2%20Native-0078D6?style=flat-square&logo=windows)](https://github.com/Roswin216/StreamVault/blob/main/apps/desktop/src/main.rs)
@@ -61,18 +61,18 @@ flowchart LR
 - **Ứng dụng Windows Native, Bảo mật & Tùy biến sâu (`apps/desktop`, `apps/web`, `apps/server`, `apps/cli`)**
   - File chạy độc lập **`StreamVault.exe`** (`tao` + `wry` WebView2), thanh tiêu đề Mica/Acrylic liền mạch trên Windows 10/11, đồng bộ icon app native, không hiện cửa sổ CMD.
   - **Bảo mật:** Session Telegram bọc bằng **Windows DPAPI** (`SVDPAPI1:`), khóa PIN **PBKDF2-HMAC-SHA256** (`600,000` vòng + salt ngẫu nhiên + khóa tạm sau 5 lần sai), API nội bộ chỉ bind `127.0.0.1` kèm kiểm tra `Host`/`Origin` + token phiên ngẫu nhiên (`HttpOnly; SameSite=Strict`), và chặn ZIP Slip / tên thiết bị Windows / reparse point (xem [SECURITY.md](./SECURITY.md)).
-  - **Tương thích ngược:** Toàn bộ bản sao lưu, manifest (`format_version: 1`, gồm cả E2EE PBKDF2 `100,000` vòng cũ), tệp `SVEF01` và snapshot `catalog.json` từ `v0.1.0–v0.2.5` vẫn tải, giải mã và giải nén bình thường trên `v1.0.6`.
+  - **Tương thích ngược:** Toàn bộ bản sao lưu, manifest (`format_version: 1`, gồm cả E2EE PBKDF2 `100,000` vòng cũ), tệp `SVEF01` và snapshot `catalog.json` từ `v0.1.0–v0.2.5` vẫn tải, giải mã và giải nén bình thường trên `v1.0.7`.
   - Thanh tiến độ 2 tầng + ETA chính xác, tạm dừng & tiếp tục checkpoint không cộng trùng, tự tải bù `FILE_PART_MISSING`, **Tổng quan bộ nhớ** đa màu, 9 mục Cài đặt, **12 App Icons**, **10 màu Material 3**, **4 phong cách màu**, **Light / Dark / AMOLED**, **Windows Mica/Acrylic**.
 
 ## Tải về & Khởi chạy nhanh
 
 ### 1. Tải bản đóng gói sẵn cho Windows (Khuyên dùng)
 
-Tải gói **`StreamVault-v1.0.6-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
+Tải gói **`StreamVault-v1.0.7-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
 
 > **Kiểm tra mã băm SHA-256 (lưu ý SmartScreen):** File `.exe` chưa có chữ ký số EV nên Windows SmartScreen có thể cảnh báo lần đầu. Đối chiếu với file `SHA256SUMS.txt` đính kèm trên trang Release:
 > ```powershell
-> Get-FileHash .\StreamVault-v1.0.6-windows-x64.zip -Algorithm SHA256
+> Get-FileHash .\StreamVault-v1.0.7-windows-x64.zip -Algorithm SHA256
 > ```
 
 > **Dùng CLI với Telegram:** Lấy `api_id` và `api_hash` của riêng bạn tại [my.telegram.org](https://my.telegram.org) → **API development tools**, sau đó đăng nhập lần đầu bằng:

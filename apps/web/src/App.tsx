@@ -146,6 +146,8 @@ export default function App() {
   const [resumePassKey, setResumePassKey] = useState<string | null>(null)
   const [resumePassInput, setResumePassInput] = useState('')
   const [resumingKey, setResumingKey] = useState<string | null>(null)
+  const [confirmDeleteCpKey, setConfirmDeleteCpKey] = useState<string | null>(null)
+  const [deletingCpKey, setDeletingCpKey] = useState<string | null>(null)
   const [drawerDismissed, setDrawerDismissed] = useState(false)
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null)
   const [updateInfo, setUpdateInfo] = useState<{ version: string; notes: string } | null>(null)
@@ -342,12 +344,24 @@ export default function App() {
   }, [loadDrive])
 
   // Real-time SSE job stream
+  const prevJobStatesRef = useRef<Map<string, string>>(new Map())
+  useEffect(() => {
+    const map = prevJobStatesRef.current
+    for (const j of jobs) map.set(j.id, j.state)
+  }, [jobs])
+
   useEffect(() => {
     const es = new EventSource('/api/events')
     es.onmessage = (evt) => {
       try {
         const job = JSON.parse(evt.data) as JobInfo
-        setDrawerDismissed(false)
+        const isTerminal =
+          job.state === 'completed' || job.state === 'cancelled' || job.state === 'failed'
+        const prevState = prevJobStatesRef.current.get(job.id)
+        prevJobStatesRef.current.set(job.id, job.state)
+        if (prevState === undefined || (isTerminal && prevState !== job.state)) {
+          setDrawerDismissed(false)
+        }
         setJobs((prev) => {
           const idx = prev.findIndex((j) => j.id === job.id)
           if (idx >= 0) {
@@ -357,7 +371,7 @@ export default function App() {
           }
           return [job, ...prev].slice(0, 15)
         })
-        if (job.state === 'completed' || job.state === 'cancelled' || job.state === 'failed') {
+        if (isTerminal) {
           void loadDrive()
           void loadStatus()
         }
@@ -759,6 +773,15 @@ export default function App() {
     [dragNodeId, nodes]
   )
 
+  const searchHitsById = useMemo(() => {
+    if (!searchHits) return null
+    const map = new Map<string, string[]>()
+    for (const h of searchHits) {
+      map.set(h.node.id, h.matched_entries)
+    }
+    return map
+  }, [searchHits])
+
   return (
     <div
       className={`flex h-screen flex-col overflow-hidden sv-app-shell bg-background text-foreground ${
@@ -785,7 +808,7 @@ export default function App() {
       <WindowTitlebar iconSvg={headerIconSvg} />
 
       {/* Top App Bar (Google Drive / senapati484/teledrive layout — flat on ambient canvas) */}
-      <header className="sv-glass-bar flex h-15 shrink-0 items-center justify-between px-4">
+      <header className="sv-glass-bar relative z-20 flex h-15 shrink-0 items-center justify-between px-4">
         {/* Left brand aligned with sidebar */}
         <div className="flex w-[240px] shrink-0 items-center gap-2.5 pl-1">
           <div
@@ -806,7 +829,7 @@ export default function App() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="h-11 w-full rounded-full bg-secondary pl-11 pr-10 text-[13.5px] text-foreground placeholder:text-muted-foreground transition focus:bg-surface focus:shadow-md focus:outline-none focus:ring-1 focus:ring-border"
+              className="h-11 w-full rounded-lg bg-secondary pl-11 pr-10 text-[13.5px] text-foreground placeholder:text-muted-foreground transition focus:bg-surface focus:shadow-md focus:outline-none focus:ring-1 focus:ring-border"
             />
             {searchQuery && (
               <button
@@ -996,9 +1019,9 @@ export default function App() {
       </header>
 
       {/* Main Body: Left Sidebar + Inset Rounded Surface Sheet + Optional Right Info Sheet */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0">
         {/* Left Navigation Sidebar (Google Drive / senapati484 + Mahmud0808 multi-vaults) */}
-        <aside className="flex w-[252px] shrink-0 flex-col px-3 pb-4">
+        <aside className="relative z-10 flex w-[252px] shrink-0 flex-col px-3 pb-4">
           {/* Elevated "+ New" Google Drive FAB */}
           <div className="relative px-1 pb-3 pt-1">
             <button
@@ -1006,7 +1029,7 @@ export default function App() {
                 e.stopPropagation()
                 setNewMenuOpen((o) => !o)
               }}
-              className="flex h-13 items-center gap-3 rounded-2xl border border-border bg-card px-4.5 text-[14px] font-medium text-foreground shadow-sm transition hover:bg-hover hover:shadow-md"
+              className="flex h-13 items-center gap-3 rounded-lg border border-border bg-card px-4.5 text-[14px] font-medium text-foreground shadow-sm transition hover:bg-hover hover:shadow-md"
             >
               <GooglePlusSvg className="h-5.5 w-5.5" />
               <span>{t.newBtn}</span>
@@ -1090,7 +1113,7 @@ export default function App() {
                     setSearchQuery('')
                     if (item.id !== 'browse') setCurrentParentId(null)
                   }}
-                  className={`flex h-9 w-full items-center gap-3.5 rounded-full px-4 text-[13.5px] transition ${
+                  className={`flex h-9 w-full items-center gap-3.5 rounded-lg px-4 text-[13.5px] transition ${
                     dropOver
                       ? 'bg-accent text-accent-foreground ring-2 ring-primary'
                       : active
@@ -1148,7 +1171,7 @@ export default function App() {
                       if (navView === 'transfers' || navView === 'settings' || navView === 'storage')
                         setNavView('browse')
                     }}
-                    className={`flex h-8.5 w-full items-center gap-3 rounded-full px-3.5 text-left text-[13px] transition ${
+                    className={`flex h-8.5 w-full items-center gap-3 rounded-lg px-3.5 text-left text-[13px] transition ${
                       selected
                         ? 'bg-secondary font-medium text-foreground'
                         : 'text-muted-foreground hover:bg-hover hover:text-foreground'
@@ -1230,12 +1253,7 @@ export default function App() {
 
         {/* Main Inset Rounded File Sheet (Google Drive Signature Surface) */}
         <section
-          className="sv-glass-surface relative mb-3 mr-3 flex flex-1 flex-col overflow-hidden rounded-[20px] border border-border bg-surface"
-          style={
-            settings.mica_background
-              ? { backgroundColor: 'transparent', borderColor: 'transparent' }
-              : undefined
-          }
+          className="sv-glass-surface relative z-0 mb-3 mr-3 flex flex-1 flex-col overflow-hidden rounded-xl border border-border bg-surface"
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) {
               e.preventDefault()
@@ -1368,7 +1386,7 @@ export default function App() {
                 </button>
 
                 {/* Google Drive Segmented List/Grid Toggle */}
-                <div className="flex overflow-hidden rounded-full border border-border">
+                <div className="flex overflow-hidden rounded-lg border border-border">
                   <button
                     onClick={() => setViewMode('list')}
                     className={`flex items-center gap-1 px-2.5 py-1.5 text-xs transition ${
@@ -1421,7 +1439,7 @@ export default function App() {
                 savedApiId={status?.saved_api_id}
                 vaults={status?.vaults ?? []}
                 activeVaultId={activeVaultId}
-                version={status?.version ?? '1.0.6'}
+                version={status?.version ?? '1.0.7'}
                 checkingUpdates={checkingUpdates}
                 onCheckUpdates={() => void checkForUpdates(true)}
                 onUpdateSettings={updateSettings}
@@ -1565,7 +1583,7 @@ export default function App() {
                               {job.state === 'running' && (
                                 <button
                                   onClick={() => void api.cancelJob(job.id)}
-                                  className="flex items-center gap-1 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-destructive hover:bg-hover"
+                                  className="flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-destructive hover:bg-hover"
                                   title={
                                     job.kind === 'zero_disk_backup'
                                       ? lang === 'vi'
@@ -1589,7 +1607,7 @@ export default function App() {
                           <div>
                             <div className="h-2 overflow-hidden rounded-full bg-secondary">
                               <div
-                                className={`h-full rounded-full transition-all duration-300 ${
+                                className={`h-full rounded-full transition-[width] duration-150 ease-out ${
                                   job.state === 'failed'
                                     ? 'bg-destructive'
                                     : job.state === 'cancelled'
@@ -1647,7 +1665,7 @@ export default function App() {
                               </div>
                               <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-secondary">
                                 <div
-                                  className="h-full rounded-full bg-primary/80 transition-all duration-200"
+                                  className="h-full rounded-full bg-primary/80 transition-[width] duration-150 ease-out"
                                   style={{ width: `${m.segPct}%` }}
                                 />
                               </div>
@@ -1783,26 +1801,18 @@ export default function App() {
                                         setResumingKey(null)
                                       }
                                     }}
-                                    className="flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                                    className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
                                   >
                                     <Play className="h-3.5 w-3.5" />
                                     {lang === 'vi' ? 'Tiếp tục' : 'Resume'}
                                   </button>
                                 )}
                                 <button
-                                  onClick={async () => {
-                                    try {
-                                      await api.deleteCheckpoint(cp.job_key)
-                                      void loadStatus()
-                                      notify(
-                                        lang === 'vi'
-                                          ? 'Đã xóa checkpoint cũ'
-                                          : 'Checkpoint deleted'
-                                      )
-                                    } catch (e) {
-                                      notify(e instanceof Error ? e.message : String(e), true)
-                                    }
-                                  }}
+                                  onClick={() =>
+                                    setConfirmDeleteCpKey((prev) =>
+                                      prev === cp.job_key ? null : cp.job_key
+                                    )
+                                  }
                                   className="rounded-full border border-border p-1.5 text-muted-foreground hover:bg-hover hover:text-destructive"
                                   title={lang === 'vi' ? 'Xóa checkpoint' : 'Delete checkpoint'}
                                 >
@@ -1810,6 +1820,74 @@ export default function App() {
                                 </button>
                               </div>
                             </div>
+
+                            {confirmDeleteCpKey === cp.job_key && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-2.5 text-xs">
+                                <span className="text-foreground">
+                                  {lang === 'vi'
+                                    ? `Xóa checkpoint "${cp.archive_name}" (${cp.uploaded_segments} mảnh)?`
+                                    : `Delete checkpoint "${cp.archive_name}" (${cp.uploaded_segments} segments)?`}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    disabled={deletingCpKey === cp.job_key}
+                                    onClick={async () => {
+                                      setDeletingCpKey(cp.job_key)
+                                      try {
+                                        await api.deleteCheckpoint(cp.job_key, false)
+                                        setConfirmDeleteCpKey(null)
+                                        void loadStatus()
+                                        notify(
+                                          lang === 'vi'
+                                            ? 'Đã xóa checkpoint trên máy (giữ nguyên mảnh trên Telegram)'
+                                            : 'Deleted local checkpoint (kept Telegram segments)'
+                                        )
+                                      } catch (e) {
+                                        notify(e instanceof Error ? e.message : String(e), true)
+                                      } finally {
+                                        setDeletingCpKey(null)
+                                      }
+                                    }}
+                                    className="rounded-full border border-border bg-card px-3 py-1 font-medium hover:bg-hover disabled:opacity-50"
+                                  >
+                                    {lang === 'vi' ? 'Chỉ xóa trên máy' : 'Local only'}
+                                  </button>
+                                  {cp.uploaded_segments > 0 && (
+                                    <button
+                                      disabled={deletingCpKey === cp.job_key}
+                                      onClick={async () => {
+                                        setDeletingCpKey(cp.job_key)
+                                        try {
+                                          const res = await api.deleteCheckpoint(cp.job_key, true)
+                                          setConfirmDeleteCpKey(null)
+                                          void loadStatus()
+                                          notify(
+                                            lang === 'vi'
+                                              ? `Đã xóa checkpoint và ${res.deleted_remote ?? 0} mảnh trên Telegram`
+                                              : `Deleted checkpoint and ${res.deleted_remote ?? 0} Telegram segments`
+                                          )
+                                        } catch (e) {
+                                          notify(e instanceof Error ? e.message : String(e), true)
+                                        } finally {
+                                          setDeletingCpKey(null)
+                                        }
+                                      }}
+                                      className="rounded-full bg-destructive px-3 py-1 font-medium text-white hover:opacity-90 disabled:opacity-50"
+                                    >
+                                      {lang === 'vi'
+                                        ? `Xóa cả ${cp.uploaded_segments} mảnh TG`
+                                        : `Delete + ${cp.uploaded_segments} TG segs`}
+                                    </button>
+                                  )}
+                                  <button
+                                    onClick={() => setConfirmDeleteCpKey(null)}
+                                    className="rounded-full px-2.5 py-1 text-muted-foreground hover:bg-hover"
+                                  >
+                                    {t.cancel}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
 
                             {cp.total_source_bytes > 0 && (
                               <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
@@ -1888,14 +1966,14 @@ export default function App() {
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     onClick={() => setDirectUploadOpen(true)}
-                    className="flex items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-xs font-medium text-primary-foreground hover:opacity-90"
+                    className="flex items-center gap-1.5 rounded-lg bg-primary px-5 py-2 text-xs font-medium text-primary-foreground hover:opacity-90"
                   >
                     <FolderUp className="h-3.5 w-3.5" />
                     {lang === 'vi' ? 'Tải tệp / thư mục không nén' : 'Direct Upload (Uncompressed)'}
                   </button>
                   <button
                     onClick={() => setBackupOpen(true)}
-                    className="rounded-full border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
+                    className="rounded-lg border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
                   >
                     {t.zeroDiskBackup}
                   </button>
@@ -1903,7 +1981,7 @@ export default function App() {
                     <button
                       disabled={syncing}
                       onClick={() => void handleScanChannel()}
-                      className="flex items-center gap-1.5 rounded-full border border-border px-4 py-2 text-xs font-medium text-primary hover:bg-hover"
+                      className="flex items-center gap-1.5 rounded-lg border border-border px-4 py-2 text-xs font-medium text-primary hover:bg-hover"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
                       {lang === 'vi' ? 'Quét file từ TeleDrive' : 'Scan TeleDrive Channel'}
@@ -1911,7 +1989,7 @@ export default function App() {
                   )}
                   <button
                     onClick={() => void handleCreateFolder()}
-                    className="rounded-full border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
+                    className="rounded-lg border border-border px-4 py-2 text-xs font-medium hover:bg-hover"
                   >
                     {t.newFolder}
                   </button>
@@ -1950,7 +2028,7 @@ export default function App() {
                   {sortedNodes.map((node) => {
                     const isSelected = selectedNode?.id === node.id
                     const isDrop = dropTargetId === `folder:${node.id}` && node.kind === 'folder'
-                    const matched = searchHits?.find((h) => h.node.id === node.id)?.matched_entries
+                    const matched = searchHitsById?.get(node.id)
                     return (
                       <tr
                         key={node.id}
@@ -1966,7 +2044,7 @@ export default function App() {
                           setSelectedNode(node)
                           setCtxMenu({ x: e.clientX, y: e.clientY, node })
                         }}
-                        className={`sv-list-row group h-11 cursor-pointer transition ${
+                        className={`sv-list-row group h-11 cursor-pointer transition-colors duration-75 ${
                           isDrop
                             ? 'bg-accent text-accent-foreground'
                             : isSelected
@@ -2430,7 +2508,7 @@ export default function App() {
       {updateInfo && (
         <UpdateDialog
           lang={lang}
-          currentVersion={status?.version ?? '1.0.6'}
+          currentVersion={status?.version ?? '1.0.7'}
           version={updateInfo.version}
           notes={updateInfo.notes}
           onLater={() => setUpdateInfo(null)}

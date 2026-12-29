@@ -238,6 +238,13 @@ impl JobManager {
         })
     }
 
+    pub fn has_running_job_for_vault(&self, vault_id: &str) -> bool {
+        let guard = self.jobs.read().expect("jobs lock");
+        guard
+            .values()
+            .any(|entry| entry.info.state == JobState::Running && entry.info.vault_id == vault_id)
+    }
+
     fn insert(&self, info: JobInfo, cancel: Arc<AtomicBool>, cancel_notify: Arc<Notify>) {
         {
             let mut guard = self.jobs.write().expect("jobs lock");
