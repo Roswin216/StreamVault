@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=StreamVault
+Comment=Zero-disk streaming ZIP64 Telegram Cloud Drive & backup client
+Exec=StreamVault
+Icon=streamvault
+Terminal=false
+Categories=Network;Utility;Archiving;FileTransfer;
+StartupWMClass=StreamVault

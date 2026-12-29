@@ -418,6 +418,11 @@ impl SettingsStore {
         let bytes = serde_json::to_vec_pretty(&disk).map_err(std::io::Error::other)?;
         let tmp = self.path.with_extension("json.tmp");
         fs::write(&tmp, bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
         #[cfg(windows)]
         if self.path.exists() {
             let _ = fs::remove_file(&self.path);

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 declare global {
   interface Window {
     __STREAMVAULT_DESKTOP__?: boolean
+    __STREAMVAULT_PLATFORM__?: 'windows' | 'linux' | 'macos'
+    __STREAMVAULT_CUSTOM_TITLEBAR__?: boolean
     __svWinAction?: (
       action: 'minimize' | 'toggleMaximize' | 'close' | 'drag' | 'systemMenu' | 'sync'
     ) => void
@@ -16,7 +18,9 @@ interface Props {
 }
 
 export function WindowTitlebar({ iconSvg, title = 'StreamVault' }: Props) {
-  const isDesktop = typeof window !== 'undefined' && Boolean(window.__STREAMVAULT_DESKTOP__)
+  const isDesktop =
+    typeof window !== 'undefined' &&
+    Boolean(window.__STREAMVAULT_CUSTOM_TITLEBAR__ ?? (window.__STREAMVAULT_DESKTOP__ && !window.__STREAMVAULT_PLATFORM__))
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {

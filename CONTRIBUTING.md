@@ -15,9 +15,10 @@ Thanks for contributing to **StreamVault**!
 ## Development Setup
 
 ### Prerequisites
-- Rust stable toolchain (MSVC or `x86_64-pc-windows-gnu` with `llvm-dlltool` + `ld.lld`)
+- Rust stable toolchain (MSVC or `x86_64-pc-windows-gnu` on Windows; GCC/Clang + `pkg-config` on Linux)
 - Node.js 22+ (for `apps/web`)
 - Windows WebView2 Runtime (pre-installed on Windows 11 and modern Windows 10)
+- On Linux: `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`, `libjavascriptcoregtk-4.1-dev`, `libsoup-3.0-dev`, `librsvg2-dev`
 
 ### Build & Test
 

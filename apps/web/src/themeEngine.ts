@@ -237,18 +237,24 @@ export function applyAppearanceToDocument(settings: Pick<
   const resolvedMode =
     settings.theme_mode === 'system' ? (prefersDark ? 'dark' : 'light') : settings.theme_mode
 
+  const micaSupported =
+    typeof window !== 'undefined' &&
+    window.__STREAMVAULT_PLATFORM__ !== 'linux' &&
+    window.__STREAMVAULT_PLATFORM__ !== 'macos'
+  const micaActive = settings.mica_background && micaSupported
+
   root.classList.remove('dark', 'amoled', 'liquid-glass', 'compact-layout', 'mica')
   if (resolvedMode === 'dark') root.classList.add('dark')
   if (resolvedMode === 'amoled') root.classList.add('amoled')
   if (settings.liquid_glass) root.classList.add('liquid-glass')
   if (settings.compact_layout) root.classList.add('compact-layout')
-  if (settings.mica_background) root.classList.add('mica')
+  if (micaActive) root.classList.add('mica')
   if (window.__svSetMica) {
-    if (lastAppliedMica !== settings.mica_background) {
-      lastAppliedMica = settings.mica_background
-      window.__svSetMica(settings.mica_background)
+    if (lastAppliedMica !== micaActive) {
+      lastAppliedMica = micaActive
+      window.__svSetMica(micaActive)
     }
-    root.dataset.svMica = settings.mica_background ? '1' : '0'
+    root.dataset.svMica = micaActive ? '1' : '0'
   }
 
   const isDark = resolvedMode === 'dark' || resolvedMode === 'amoled'

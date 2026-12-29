@@ -537,13 +537,31 @@ export function SettingsView({
                     {isVi ? 'Nền Mica' : 'Mica background'}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {isVi
-                      ? 'Hiệu ứng blur/mica nền cho app desktop (Windows 10/11).'
-                      : 'Blur/Mica background for the desktop app (Windows 10/11).'}
+                    {typeof window !== 'undefined' &&
+                    (window.__STREAMVAULT_PLATFORM__ === 'linux' ||
+                      window.__STREAMVAULT_PLATFORM__ === 'macos')
+                      ? isVi
+                        ? 'Chỉ hỗ trợ trên Windows 10/11 (Linux/macOS dùng nền chuẩn native).'
+                        : 'Windows 10/11 only (Linux/macOS use the standard native backdrop).'
+                      : isVi
+                        ? 'Hiệu ứng blur/mica nền cho app desktop (Windows 10/11).'
+                        : 'Blur/Mica background for the desktop app (Windows 10/11).'}
                   </div>
                 </div>
                 <Toggle
-                  checked={settings.mica_background}
+                  checked={
+                    settings.mica_background &&
+                    !(
+                      typeof window !== 'undefined' &&
+                      (window.__STREAMVAULT_PLATFORM__ === 'linux' ||
+                        window.__STREAMVAULT_PLATFORM__ === 'macos')
+                    )
+                  }
+                  disabled={
+                    typeof window !== 'undefined' &&
+                    (window.__STREAMVAULT_PLATFORM__ === 'linux' ||
+                      window.__STREAMVAULT_PLATFORM__ === 'macos')
+                  }
                   onChange={(v) => patch({ mica_background: v })}
                 />
               </div>
@@ -875,10 +893,13 @@ export function SettingsView({
           <div className="divide-y divide-border/70 overflow-hidden rounded-[22px] border border-border bg-card">
             <div className="px-5 py-4">
               <div className="text-[14px] font-medium text-foreground">
-                {isVi ? 'Dung lượng dữ liệu cục bộ trên ổ C:' : 'Local AppData usage'}
+                {isVi ? 'Dung lượng dữ liệu cục bộ' : 'Local data usage'}
               </div>
               <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-                {usage?.data_dir || '%APPDATA%\\StreamVault'}
+                {usage?.data_dir ||
+                  (typeof window !== 'undefined' && window.__STREAMVAULT_PLATFORM__ === 'linux'
+                    ? '~/.streamvault'
+                    : '%APPDATA%\\StreamVault')}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-2xl bg-secondary/70 p-3">

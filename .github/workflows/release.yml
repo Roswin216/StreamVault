@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to publish release for (e.g. v0.2.1)"
+        description: "Existing tag to publish release for (e.g. v1.1.0)"
         required: true
         type: string
 
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   release-windows:
-    name: Build & Publish Windows x64 Release
+    name: Build Windows x64
     runs-on: windows-latest
 
     steps:
@@ -88,21 +88,152 @@ jobs:
             $name = Split-Path -Leaf $f
             "$h  $name"
           }
-          $lines | Out-File -Encoding ascii "dist\SHA256SUMS.txt"
+          $lines | Out-File -Encoding ascii "dist\SHA256SUMS-windows.txt"
 
-      - name: Extract release notes from CHANGELOG.md
-        shell: pwsh
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            dist/StreamVault-*-windows-x64.zip
+            dist/SHA256SUMS-windows.txt
+
+  release-linux:
+    name: Build Linux x64
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Determine release tag
+        id: meta
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $raw = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
-          $pattern = "(?ms)^## \[" + [regex]::Escape($tag) + "\].*?(?=^## \[|\z)"
-          $m = [regex]::Match($raw, $pattern)
-          if ($m.Success) {
-            $notes = $m.Value.Trim()
-          } else {
-            $notes = "Release $tag of StreamVault. See [CHANGELOG.md](./CHANGELOG.md) for details."
-          }
-          $notes + "`n`n### Downloads`n- **StreamVault-$tag-windows-x64.zip**: Portable Windows x64 package containing ``StreamVault.exe`` (native desktop GUI) and ``streamvault-cli.exe`` (CLI).`n- **SHA256SUMS.txt**: SHA-256 verification checksums." | Out-File -Encoding utf8 "dist\RELEASE_NOTES.md"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install GTK3 & WebKit2GTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            librsvg2-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build React 19 frontend
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Rust test suite
+        run: cargo test --workspace --locked
+
+      - name: Build StreamVault & streamvault-cli (Release)
+        run: cargo build --release --locked -p streamvault-desktop -p streamvault-cli
+
+      - name: Package Linux x64 tar.gz & SHA-256 checksums
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          STAGE="dist/StreamVault-${TAG}-linux-x64"
+          mkdir -p "$STAGE"
+
+          install -m 0755 "target/release/StreamVault" "$STAGE/StreamVault"
+          install -m 0755 "target/release/streamvault-cli" "$STAGE/streamvault-cli"
+          install -m 0644 "packaging/linux/streamvault.desktop" "$STAGE/streamvault.desktop"
+          install -m 0644 "packaging/linux/streamvault.svg" "$STAGE/streamvault.svg"
+          install -m 0755 "packaging/linux/install.sh" "$STAGE/install.sh"
+          install -m 0644 "README.md" "$STAGE/README.md"
+          install -m 0644 "LICENSE" "$STAGE/LICENSE"
+
+          tar -C dist -czf "dist/StreamVault-${TAG}-linux-x64.tar.gz" "StreamVault-${TAG}-linux-x64"
+
+          {
+            (cd dist && sha256sum "StreamVault-${TAG}-linux-x64.tar.gz")
+            (cd target/release && sha256sum "StreamVault" "streamvault-cli" | sed 's/  StreamVault$/  StreamVault-linux-x64/; s/  streamvault-cli$/  streamvault-cli-linux-x64/')
+          } > dist/SHA256SUMS-linux.txt
+
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            dist/StreamVault-*-linux-x64.tar.gz
+            dist/SHA256SUMS-linux.txt
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [release-windows, release-linux]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Merge checksums & extract release notes from CHANGELOG.md
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist
+          cp artifacts/StreamVault-*-windows-x64.zip dist/
+          cp artifacts/StreamVault-*-linux-x64.tar.gz dist/
+          cat artifacts/SHA256SUMS-windows.txt artifacts/SHA256SUMS-linux.txt > dist/SHA256SUMS.txt
+
+          python3 - "$TAG" <<'PY'
+          import re, sys
+          tag = sys.argv[1]
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              raw = f.read()
+          pattern = re.compile(rf"(?ms)^## \[{re.escape(tag)}\].*?(?=^## \[|\Z)")
+          m = pattern.search(raw)
+          notes = m.group(0).strip() if m else f"Release {tag} of StreamVault. See [CHANGELOG.md](./CHANGELOG.md) for details."
+          notes += (
+              f"\n\n### Downloads\n"
+              f"- **StreamVault-{tag}-windows-x64.zip**: Portable Windows x64 package containing `StreamVault.exe` (native desktop GUI) and `streamvault-cli.exe` (CLI).\n"
+              f"- **StreamVault-{tag}-linux-x64.tar.gz**: Portable Linux x64 package containing `StreamVault` (GTK3 + WebKit2GTK 4.1 GUI), `streamvault-cli`, `.desktop` entry, icon, and `install.sh`.\n"
+              f"- **SHA256SUMS.txt**: SHA-256 verification checksums for Windows and Linux builds.\n"
+          )
+          with open("dist/RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+          PY
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -114,4 +245,5 @@ jobs:
           prerelease: false
           files: |
             dist/StreamVault-${{ steps.meta.outputs.tag }}-windows-x64.zip
+            dist/StreamVault-${{ steps.meta.outputs.tag }}-linux-x64.tar.gz
             dist/SHA256SUMS.txt

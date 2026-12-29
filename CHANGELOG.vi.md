@@ -6,28 +6,34 @@ Tất cả các mốc phát triển quan trọng của **StreamVault** được 
 
 ---
 
-## [v1.0.7] - 2026-12-29 — Dọn mảnh rác Telegram, tối ưu lớp Mica/độ mượt, giảm bo góc & tăng cường bảo mật
+## [v1.1.0] - 2026-12-29 — Hỗ trợ Linux x64, dọn mảnh rác Telegram, tối ưu Mica/độ mượt & tăng cường bảo mật
 
-> **Lưu ý:** Bao gồm toàn bộ thay đổi từ `v1.0.6` (thay thế tag `v1.3.7` trước đó bị đánh nhầm) kèm tính năng quét/dọn mảnh dở Telegram, đảo lớp Mica, giảm bo góc và tối ưu độ mượt.
+> **Lưu ý:** Gộp toàn bộ thay đổi từ `v1.0.6` và `v1.0.7` (được thay thế bằng `v1.1.0`) và bổ sung bản dựng **Linux x64** chính thức.
 
 ### Tính năng mới
+- **Hỗ trợ Linux x64 native & đóng gói phát hành (`apps/desktop`, `crates/core-archive`, `crates/core-telegram`, `apps/server`, `packaging/linux/`, `.github/workflows/`)**:
+  - Tự động build và phát hành gói `StreamVault-v1.1.0-linux-x64.tar.gz` (GUI GTK 3 + WebKit2GTK 4.1, `streamvault-cli`, `streamvault.desktop`, `streamvault.svg` và `install.sh`) song song với bản Windows x64 qua GitHub Actions (`ubuntu-22.04`, glibc 2.35+).
+  - Dùng thanh tiêu đề native trên Linux/macOS (`__STREAMVAULT_CUSTOM_TITLEBAR__ = false`, bề mặt WebKitGTK đặc) và tự khóa/ẩn ghi chú Mica chỉ dành cho Windows.
+  - Khôi phục cả quyền tệp Unix (`unix_mode`) lẫn thời gian chỉnh sửa (`mtime`) khi giải nén (`core-archive/src/ntfs.rs`).
+  - Liệt kê phân vùng thực tế và dung lượng trống trên Linux qua `df -B1 -P` (`apps/server/src/fs_browse.rs`).
+  - Thiết lập quyền tệp `0o600` (chỉ chủ sở hữu đọc/ghi) cho `telegram_session.json` và `settings.json` trên Unix.
 - **Quét & dọn mảnh dở trên Telegram (`core-telegram`, `apps/server/src/routes.rs`, `StorageOverviewView.tsx`)**: Thêm `POST /api/vaults/{vault_id}/orphans/scan` và `POST /api/vaults/{vault_id}/orphans/delete` để tìm và xóa các tin nhắn mảnh/manifest nội bộ StreamVault (`[StreamVault]`, `[StreamVault Manifest]`, `[SV-E2EE-V1] seg:`, `[SV-E2EE-V1] file`) còn sót lại từ các lần upload lỗi. Không bao giờ đụng tới ảnh/video thường, caption `td1:` (TeleDrive), index Senapati hay catalog snapshot.
 - **Bảo vệ 2 lớp & khóa theo tác vụ đang chạy**: Mọi mảnh thuộc node trong catalog (kể cả Thùng rác), `pinned_catalog_msg_id` hoặc checkpoint đang lưu đều bị khóa checkbox ở UI và loại bỏ phía server. Server cũng trả `409 Conflict` nếu kho đó đang có tác vụ backup/upload chạy dở.
 - **Xóa checkpoint kèm tùy chọn dọn mảnh trên Telegram (`App.tsx`, `routes.rs`)**: Khi bấm xóa checkpoint tạm dừng, có thể chọn **Chỉ xóa trên máy** hoặc **Xóa cả N mảnh TG** (`DELETE /api/checkpoints/{job_key}?delete_remote=true`) với cùng cơ chế bảo vệ các `msg_id` còn tham chiếu trong catalog.
-- **Thanh tiêu đề liền mạch không viền đen (`apps/desktop` + `WindowTitlebar.tsx`)**: Thay thanh caption đen mặc định và viền lòi 2 bên trên Windows 10 bằng thanh tiêu đề `30px` dùng chung nền Acrylic/Mica, giữ nguyên Aero Snap, bóng đổ native, vùng làm việc maximize chuẩn, double-click phóng to/thu nhỏ, menu chuột phải hệ thống và vùng kéo resize 8 hướng.
+- **Thanh tiêu đề Windows liền mạch không viền đen (`apps/desktop` + `WindowTitlebar.tsx`)**: Thay thanh caption đen mặc định và viền lòi 2 bên trên Windows 10 bằng thanh tiêu đề `30px` dùng chung nền Acrylic/Mica, giữ nguyên Aero Snap, bóng đổ native, vùng làm việc maximize chuẩn, double-click phóng to/thu nhỏ, menu chuột phải hệ thống và vùng kéo resize 8 hướng.
 - **Công tắc nền Mica độc lập**: Dùng `DWMWA_SYSTEMBACKDROP_TYPE` native trên Windows 11 và tự fallback sang `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) trên Windows 10.
 - **Đồng bộ icon ứng dụng native**: Đổi App Icon trong Appearance sẽ cập nhật cả icon cửa sổ lẫn taskbar Windows qua IPC.
 - **Kiểm tra cập nhật trong ứng dụng**: Tự động kiểm tra GitHub Releases khi mở app (ẩn lỗi mạng/rate-limit ở chế độ nền) và hỗ trợ kiểm tra thủ công kèm hộp thoại ghi chú phát hành.
 - **Tài liệu bảo mật & cộng đồng**: Thêm `SECURITY.md` và `CONTRIBUTING.md`, cập nhật mô tả trung thực (`Lõi Pure Rust + Giao diện React 19 / TypeScript`), hướng dẫn lấy `api_id`/`api_hash` cho CLI, hướng dẫn kiểm tra `SHA256SUMS.txt`, lưu ý tương thích TeleDrive và `FLOOD_WAIT`.
 
 ### Cải tiến
-- **Đảo ngược lớp Mica rõ ràng (`apps/web/src/index.css`, `App.tsx`)**: Khung ngoài (titlebar, header, sidebar, mép phải/dưới) tối đậm liền mạch không mối nối bằng một lớp `box-shadow` spread quanh vùng nội dung, trong khi vùng nội dung bên trong trong hơn để lớp Mica/Acrylic xuyên nhẹ ra.
-- **Giảm mật độ bo góc theo phong cách desktop Windows**: Hạ thang bo góc (`3xl/2xl/xl/lg/md` xuống `12/10/8/6/4px`) và chuyển khung chính, ô tìm kiếm, nút sidebar, `+ Tạo mới` và các nút hành động chính sang `rounded-lg` / `rounded-xl`.
+- **Tách lớp nền Mica rõ ràng (`apps/web/src/index.css`, `App.tsx`)**: Giữ khung ngoài (titlebar, header, sidebar) đồng nhất trong suốt trên nền Acrylic/Mica native, đồng thời nâng vùng nội dung chính với lớp kính mờ tối hơn kèm viền hairline mảnh để phân vùng rõ ràng.
+- **Giảm mật độ bo góc hợp desktop hơn**: Hạ thang bo góc (`3xl/2xl/xl/lg/md` xuống `12/10/8/6/4px`) trên thẻ/panel/nút sidebar và nút hành động, giữ nguyên thanh tìm kiếm dạng pill (`rounded-full`) và nút `+ Tạo mới` (`16px`).
 - **Tối ưu độ mượt UI & desktop**: Gỡ pass `backdrop-filter: blur()` kép trên `.mica .sv-glass-bar`, ngừng gọi `SetWindowCompositionAttribute` và `evaluate_script` trên mỗi pixel khi kéo resize, cache IPC Mica/icon trong `themeEngine.ts`, chặn SSE tự bật lại drawer đang thu gọn, chuyển tra cứu `searchHits` sang `Map` (`useMemo`), và thu gọn `transition-all` sang `transition-[width]` / `transition-colors`.
 
 ### Bảo mật
 - **Khóa mã PIN (`apps/server/src/settings.rs`)**: Nâng cấp từ SHA-256 salt tĩnh lên **PBKDF2-HMAC-SHA256** (`600,000` vòng, salt ngẫu nhiên 16 byte mỗi mã PIN, so sánh constant-time), tự nâng cấp hash cũ khi mở khóa thành công và khóa tạm theo cấp số nhân sau 5 lần nhập sai liên tiếp.
-- **Mã hóa session Telegram bằng Windows DPAPI (`crates/core-telegram/src/session.rs`)**: Bọc `telegram_session.json` qua `CryptProtectData` / `CryptUnprotectData` (`SVDPAPI1:`) gắn chặt với tài khoản Windows hiện tại, tự chuyển đổi file JSON plaintext cũ.
+- **Mã hóa session Telegram (`crates/core-telegram/src/session.rs`)**: Trên Windows, bọc `telegram_session.json` qua **Windows DPAPI** (`CryptProtectData` / `CryptUnprotectData`, `SVDPAPI1:`) và tự chuyển đổi file JSON plaintext cũ. Trên Unix/Linux, giới hạn quyền `0o600`.
 - **Bảo vệ Axum HTTP/SSE nội bộ (`apps/server`)**: Kiểm tra `Host` loopback, `Origin` / `Sec-Fetch-Site` và yêu cầu token phiên ngẫu nhiên mỗi lần mở app (cookie `HttpOnly; SameSite=Strict` cấp qua `?sv_token=` và xóa ngay khỏi thanh địa chỉ).
 - **Chống ZIP Slip & tên thiết bị Windows (`crates/core-archive`)**: Chặn `..`, ký tự NUL, ký tự ổ đĩa / NTFS ADS (`:`), đường dẫn UNC, tên thiết bị Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), symlink / reparse point kèm unit test đầy đủ.
 
@@ -35,26 +41,11 @@ Tất cả các mốc phát triển quan trọng của **StreamVault** được 
 - **Sửa lỗi cộng dồn Checkpoint khi resume (`apps/server/src/jobs.rs`, `core-catalog`, `core-telegram`)**: Theo dõi tiến độ theo từng chỉ số mảnh (`BTreeMap<u32, u64>`) và tự hủy các mảnh checkpoint cũ từ vị trí lệch SHA-256 trở đi — hết hẳn tình trạng hiển thị `65.8 GiB / 39.5 GiB · Seg 65/40` và sai tổng `In-progress` ở sidebar.
 - **Sửa lỗi bấm Tạm dừng lại báo `failed` (`core-archive/src/pingpong.rs`, `lib.rs`, `jobs.rs`)**: Giữ nguyên `ArchiveError::Cancelled` xuyên qua kênh Ping-Pong thay vì bị gói thành `"I/O error: operation cancelled by user"`.
 - **Tự sửa lỗi `FILE_PART_MISSING` (`crates/core-telegram/src/transfer.rs`)**: Khi `messages.sendMedia` trả về `FILE_PART_MISSING (value: N)`, tự tải bù mảnh 512 KiB bị thiếu trực tiếp từ RAM; nếu Telegram hết hạn phiên upload thì tự upload lại mảnh 1 lần với `file_id` mới.
+- **Hiển thị `FLOOD_WAIT` của Telegram** trong tiến độ tải trực tiếp và đặt lại tốc độ cũ trong lúc chờ.
 - **Blur Acrylic & mảng trắng trên Windows 10**: Xóa hẳn mảng trắng khi maximize bằng `with_no_redirection_bitmap(true)` và khôi phục tint tối `0x78000000` (trước đó `0x00000000` làm tắt hẳn blur).
 - **Công tắc Liquid Glass**: Tạm khóa (`false`, `disabled`) kèm mô tả rõ ràng và con trỏ `not-allowed` trong lúc hoàn thiện nền Mica.
 - **Kiểm tra tương thích ngược**: Bổ sung test xác nhận manifest cũ (`v0.1.0–v0.2.5`, PBKDF2 `100,000` vòng) và `CatalogSnapshot` cũ (chưa có `purged_*`, `access_hash` kiểu số nguyên) vẫn tải, giải mã và giải nén bình thường.
 - **Ổn định build (`build.ps1`)**: Luôn build lại frontend trước khi đóng gói và chạy Cargo với `--locked`.
-
----
-
-## [v1.2.4] - 2026-12-23 — Kiểm tra cập nhật trong ứng dụng
-
-### Tính năng mới
-- Tự động kiểm tra GitHub Releases khi khởi động và cho phép kiểm tra thủ công; hiển thị ghi chú phát hành. Nút Tải xuống mở trang release chính thức, không tự thay thế file `.exe` đang chạy.
-
-## [v1.1.0] - 2026-12-23 — Nền Mica Windows, tiến độ resume và FLOOD_WAIT
-
-### Tính năng mới
-- Công tắc nền Mica Windows DWM độc lập với các chế độ Light, Dark và AMOLED.
-
-### Sửa lỗi
-- Khôi phục tiến độ upload từ checkpoint mà không cộng trùng các segment đã resume.
-- Hiển thị Telegram `FLOOD_WAIT` trong tiến độ tải trực tiếp và xóa tốc độ cũ trong lúc chờ Telegram.
 
 ---
 

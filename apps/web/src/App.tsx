@@ -829,7 +829,7 @@ export default function App() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="h-11 w-full rounded-lg bg-secondary pl-11 pr-10 text-[13.5px] text-foreground placeholder:text-muted-foreground transition focus:bg-surface focus:shadow-md focus:outline-none focus:ring-1 focus:ring-border"
+              className="h-11 w-full rounded-full bg-secondary pl-11 pr-10 text-[13.5px] text-foreground placeholder:text-muted-foreground transition focus:bg-surface focus:shadow-md focus:outline-none focus:ring-1 focus:ring-border"
             />
             {searchQuery && (
               <button
@@ -1019,7 +1019,7 @@ export default function App() {
       </header>
 
       {/* Main Body: Left Sidebar + Inset Rounded Surface Sheet + Optional Right Info Sheet */}
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 overflow-hidden">
         {/* Left Navigation Sidebar (Google Drive / senapati484 + Mahmud0808 multi-vaults) */}
         <aside className="relative z-10 flex w-[252px] shrink-0 flex-col px-3 pb-4">
           {/* Elevated "+ New" Google Drive FAB */}
@@ -1029,7 +1029,7 @@ export default function App() {
                 e.stopPropagation()
                 setNewMenuOpen((o) => !o)
               }}
-              className="flex h-13 items-center gap-3 rounded-lg border border-border bg-card px-4.5 text-[14px] font-medium text-foreground shadow-sm transition hover:bg-hover hover:shadow-md"
+              className="flex h-13 items-center gap-3 rounded-[16px] border border-border bg-card px-4.5 text-[14px] font-medium text-foreground shadow-sm transition hover:bg-hover hover:shadow-md"
             >
               <GooglePlusSvg className="h-5.5 w-5.5" />
               <span>{t.newBtn}</span>
@@ -1439,7 +1439,7 @@ export default function App() {
                 savedApiId={status?.saved_api_id}
                 vaults={status?.vaults ?? []}
                 activeVaultId={activeVaultId}
-                version={status?.version ?? '1.0.7'}
+                version={status?.version ?? '1.1.0'}
                 checkingUpdates={checkingUpdates}
                 onCheckUpdates={() => void checkForUpdates(true)}
                 onUpdateSettings={updateSettings}
@@ -2508,7 +2508,7 @@ export default function App() {
       {updateInfo && (
         <UpdateDialog
           lang={lang}
-          currentVersion={status?.version ?? '1.0.7'}
+          currentVersion={status?.version ?? '1.1.0'}
           version={updateInfo.version}
           notes={updateInfo.notes}
           onLater={() => setUpdateInfo(null)}

@@ -492,14 +492,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .recv()
         .map_err(|_| "StreamVault backend thread exited early")??;
 
-    // Create native Win32 window + embedded WebView2
+    // Create native desktop window + embedded WebView (Win32 WebView2 / Linux WebKitGTK)
     let event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    let is_windows = cfg!(windows);
     let mut builder = WindowBuilder::new()
         .with_title("StreamVault")
         .with_inner_size(LogicalSize::new(1340.0, 860.0))
         .with_min_inner_size(LogicalSize::new(920.0, 600.0))
-        .with_transparent(true);
+        .with_transparent(is_windows);
     if let Some(icon) = build_app_icon_sized(32) {
         builder = builder.with_window_icon(Some(icon));
     }
@@ -521,15 +522,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut web_context = WebContext::new(Some(webview_data_dir));
     let proxy_ipc = proxy.clone();
+    let init_script = if cfg!(windows) {
+        "window.__STREAMVAULT_DESKTOP__ = true; window.__STREAMVAULT_PLATFORM__ = 'windows'; window.__STREAMVAULT_CUSTOM_TITLEBAR__ = true; window.__svSetMica = (enabled) => window.ipc.postMessage(JSON.stringify({ kind: 'mica', enabled })); window.__svSetNativeIcon = ({ small, big }) => window.ipc.postMessage(JSON.stringify({ kind: 'appIcon', small, big })); window.__svWinAction = (action) => window.ipc.postMessage(JSON.stringify({ kind: 'winAction', action })); window.__svWinResize = (dir) => window.ipc.postMessage(JSON.stringify({ kind: 'winResize', dir }));"
+    } else if cfg!(target_os = "macos") {
+        "window.__STREAMVAULT_DESKTOP__ = true; window.__STREAMVAULT_PLATFORM__ = 'macos'; window.__STREAMVAULT_CUSTOM_TITLEBAR__ = false; window.__svSetNativeIcon = ({ small, big }) => window.ipc.postMessage(JSON.stringify({ kind: 'appIcon', small, big }));"
+    } else {
+        "window.__STREAMVAULT_DESKTOP__ = true; window.__STREAMVAULT_PLATFORM__ = 'linux'; window.__STREAMVAULT_CUSTOM_TITLEBAR__ = false; window.__svSetNativeIcon = ({ small, big }) => window.ipc.postMessage(JSON.stringify({ kind: 'appIcon', small, big }));"
+    };
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
-        .with_transparent(true)
-        .with_initialization_script("window.__STREAMVAULT_DESKTOP__ = true; window.__svSetMica = (enabled) => window.ipc.postMessage(JSON.stringify({ kind: 'mica', enabled })); window.__svSetNativeIcon = ({ small, big }) => window.ipc.postMessage(JSON.stringify({ kind: 'appIcon', small, big })); window.__svWinAction = (action) => window.ipc.postMessage(JSON.stringify({ kind: 'winAction', action })); window.__svWinResize = (dir) => window.ipc.postMessage(JSON.stringify({ kind: 'winResize', dir }));")
+        .with_transparent(is_windows)
+        .with_initialization_script(init_script)
         .with_ipc_handler(move |msg| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.body()) {
                 if v["kind"] == "mica" {
-                    let _ = proxy_ipc.send_event(DesktopEvent::Mica(v["enabled"].as_bool().unwrap_or(false)));
+                    let _ = proxy_ipc
+                        .send_event(DesktopEvent::Mica(v["enabled"].as_bool().unwrap_or(false)));
                 } else if v["kind"] == "winAction" {
                     if let Some(action) = v["action"].as_str() {
                         let _ = proxy_ipc.send_event(DesktopEvent::WinAction(action.to_string()));
@@ -540,8 +549,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 } else if v["kind"] == "appIcon" {
                     if let (Some(small), Some(big)) = (
-                        v["small"].as_str().and_then(|s| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, s).ok()),
-                        v["big"].as_str().and_then(|s| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, s).ok()),
+                        v["small"].as_str().and_then(|s| {
+                            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, s)
+                                .ok()
+                        }),
+                        v["big"].as_str().and_then(|s| {
+                            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, s)
+                                .ok()
+                        }),
                     ) {
                         if small.len() == 32 * 32 * 4 && big.len() == 64 * 64 * 4 {
                             let _ = proxy_ipc.send_event(DesktopEvent::AppIcon { small, big });

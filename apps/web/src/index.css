@@ -163,41 +163,37 @@
 }
 
 
-/* Mica: invert the layers cleanly — keep the outer frame (titlebar + header +
- * sidebar + right/bottom margin) darker and richer via a single seamless spread
- * shadow around .sv-glass-surface, while leaving the inner workspace sheet more
- * transparent so the blurred Acrylic/Mica wallpaper glows softly inside. */
+/* Mica: keep the outer chrome (titlebar + header + left sidebar) uniform and
+ * translucent over the native Windows Acrylic/Mica backdrop, then raise the
+ * main workspace sheet (.sv-glass-surface) with a darker frosted tint and a
+ * crisp hairline border so regions separate clearly without double-blurring. */
 .mica .sv-glass-bar {
   background: transparent !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 .mica .sv-glass-surface {
-  background: color-mix(in srgb, var(--surface) 14%, transparent) !important;
-  border-color: rgba(0, 0, 0, 0.1) !important;
-  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--surface) 64%, transparent) !important;
+  background: color-mix(in srgb, var(--surface) 66%, transparent) !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
 }
 .dark.mica .sv-glass-surface {
-  background: color-mix(in srgb, var(--surface) 10%, transparent) !important;
+  background: color-mix(in srgb, var(--surface) 58%, transparent) !important;
   border-color: rgba(255, 255, 255, 0.09) !important;
-  box-shadow:
-    0 0 0 9999px color-mix(in srgb, var(--surface) 58%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
 }
 .amoled.mica .sv-glass-surface {
-  background: color-mix(in srgb, var(--surface) 12%, transparent) !important;
+  background: color-mix(in srgb, var(--surface) 68%, transparent) !important;
   border-color: rgba(255, 255, 255, 0.085) !important;
-  box-shadow:
-    0 0 0 9999px color-mix(in srgb, var(--surface) 66%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035) !important;
 }
 
 /* Mica + Liquid Glass: keep subtle frosted contrast if re-enabled in the future. */
 .mica.liquid-glass .sv-glass-bar {
-  background: transparent !important;
+  background: color-mix(in srgb, var(--background) 28%, transparent) !important;
 }
 .mica.liquid-glass .sv-glass-surface {
-  background: color-mix(in srgb, var(--surface) 22%, transparent) !important;
+  background: color-mix(in srgb, var(--surface) 52%, transparent) !important;
   backdrop-filter: blur(20px) saturate(160%) !important;
   -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
 }

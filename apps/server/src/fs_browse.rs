@@ -115,10 +115,69 @@ fn list_drives() -> Vec<FsDriveInfo> {
 
 #[cfg(not(windows))]
 fn list_drives() -> Vec<FsDriveInfo> {
-    vec![FsDriveInfo {
-        name: "/".into(),
-        path: "/".into(),
-        free_bytes: 0,
-        total_bytes: 0,
-    }]
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    if let Ok(output) = std::process::Command::new("df")
+        .args([
+            "-B1", "-P", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay",
+        ])
+        .output()
+    {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines().skip(1) {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() < 6 {
+                    continue;
+                }
+                let fs_name = cols[0];
+                if !fs_name.starts_with('/') {
+                    continue;
+                }
+                let total = cols[1].parse::<u64>().unwrap_or(0);
+                let free = cols[3].parse::<u64>().unwrap_or(0);
+                let mount = cols[5..].join(" ");
+                if mount.starts_with("/boot")
+                    || mount.starts_with("/snap")
+                    || mount.starts_with("/proc")
+                    || mount.starts_with("/sys")
+                    || mount.starts_with("/dev")
+                    || mount.starts_with("/run/lock")
+                    || mount.starts_with("/run/user")
+                {
+                    continue;
+                }
+                if total == 0 || !seen.insert(mount.clone()) {
+                    continue;
+                }
+                let name = if mount == "/" {
+                    "/".to_string()
+                } else {
+                    Path::new(&mount)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| mount.clone())
+                };
+                out.push(FsDriveInfo {
+                    name,
+                    path: mount,
+                    free_bytes: free,
+                    total_bytes: total,
+                });
+            }
+        }
+    }
+
+    if out.is_empty() {
+        out.push(FsDriveInfo {
+            name: "/".into(),
+            path: "/".into(),
+            free_bytes: 0,
+            total_bytes: 0,
+        });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
 }

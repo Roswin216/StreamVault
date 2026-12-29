@@ -213,6 +213,24 @@ pub fn system_time_to_filetime(t: std::time::SystemTime) -> u64 {
     }
 }
 
+/// Convert a Windows FILETIME (100-ns ticks since 1601-01-01 UTC) back to `SystemTime`.
+pub fn filetime_to_system_time(ft: u64) -> Option<std::time::SystemTime> {
+    if ft == 0 {
+        return None;
+    }
+    if ft >= WINDOWS_TO_UNIX_EPOCH_TICKS {
+        let delta = ft - WINDOWS_TO_UNIX_EPOCH_TICKS;
+        let secs = delta / TICKS_PER_SECOND;
+        let nanos = ((delta % TICKS_PER_SECOND) * 100) as u32;
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
+    } else {
+        let delta = WINDOWS_TO_UNIX_EPOCH_TICKS - ft;
+        let secs = delta / TICKS_PER_SECOND;
+        let nanos = ((delta % TICKS_PER_SECOND) * 100) as u32;
+        std::time::UNIX_EPOCH.checked_sub(std::time::Duration::new(secs, nanos))
+    }
+}
+
 /// Convert a filesystem path to a Windows extended-length path (`\\?\...` or `\\?\UNC\...`)
 /// so paths exceeding `MAX_PATH` (260 chars) work reliably on Windows NTFS.
 #[cfg(windows)]
@@ -403,10 +421,17 @@ pub fn restore_entry_metadata(path: &Path, meta: &EntryMetadata) -> io::Result<(
     Ok(())
 }
 
-/// Restore permissions on Unix platforms (best-effort fallback).
+/// Restore permissions and modification timestamp on Unix platforms (best-effort).
 #[cfg(not(windows))]
 pub fn restore_entry_metadata(path: &Path, meta: &EntryMetadata) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
+    if !meta.is_dir {
+        if let Some(mtime) = filetime_to_system_time(meta.timestamps.mtime) {
+            if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+                let _ = file.set_modified(mtime);
+            }
+        }
+    }
     if let Some(mode) = meta.unix_mode {
         let perm = fs::Permissions::from_mode(mode & 0o7777);
         fs::set_permissions(path, perm)?;
@@ -448,6 +473,42 @@ mod tests {
         assert_eq!(u16::from_le_bytes([encoded[0], encoded[1]]), 0x000A);
         assert_eq!(u16::from_le_bytes([encoded[2], encoded[3]]), 32);
         assert_eq!(decode_ntfs_extra_field(&encoded), Some(ts));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_restore_entry_metadata_preserves_mode_and_mtime() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("streamvault_unix_meta_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file_path = dir.join("sample.sh");
+        fs::write(&file_path, b"#!/bin/sh\necho ok\n").unwrap();
+
+        let target_ft = WINDOWS_TO_UNIX_EPOCH_TICKS + 1_710_513_022 * TICKS_PER_SECOND;
+        let meta = EntryMetadata {
+            timestamps: NtfsTimestamps {
+                mtime: target_ft,
+                atime: target_ft,
+                ctime: target_ft,
+            },
+            win32_attributes: WIN32_ATTR_ARCHIVE,
+            unix_mode: Some(0o100750),
+            is_dir: false,
+        };
+        restore_entry_metadata(&file_path, &meta).unwrap();
+
+        let after = fs::metadata(&file_path).unwrap();
+        assert_eq!(after.permissions().mode() & 0o777, 0o750);
+        let mtime_secs = after
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(mtime_secs, 1_710_513_022);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

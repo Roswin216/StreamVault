@@ -6,28 +6,34 @@ All notable milestones in **StreamVault** are documented chronologically here so
 
 ---
 
-## [v1.0.7] - 2026-12-29 — Orphan Segment Cleaner, Refined Mica Layering, Smoothness & Security Hardening
+## [v1.1.0] - 2026-12-29 — Linux x64 Support, Orphan Segment Cleaner, Refined Mica, Smoothness & Security Hardening
 
-> **Note:** Includes all changes from `v1.0.6` (which replaced the earlier accidental `v1.3.7` tag) plus orphan segment cleanup, inverted Mica layering, tighter desktop corner radii, and UI/desktop smoothness optimizations.
+> **Note:** Consolidates `v1.0.6` and `v1.0.7` (which have been replaced by `v1.1.0`) and introduces native **Linux x64** desktop + CLI support and release builds.
 
 ### Added
+- **Native Linux x64 support & release packaging (`apps/desktop`, `crates/core-archive`, `crates/core-telegram`, `apps/server`, `packaging/linux/`, `.github/workflows/`)**:
+  - Builds and ships portable `StreamVault-v1.1.0-linux-x64.tar.gz` (GTK 3 + WebKit2GTK 4.1 GUI, `streamvault-cli`, `streamvault.desktop`, `streamvault.svg`, and `install.sh`) alongside Windows x64 in GitHub Actions (`ubuntu-22.04`, glibc 2.35+).
+  - Uses native window decorations on Linux/macOS (`__STREAMVAULT_CUSTOM_TITLEBAR__ = false`, opaque WebKitGTK surface) and hides/disables Windows-only Mica controls cleanly.
+  - Restores both Unix permissions (`unix_mode`) and modification timestamps (`mtime`) on extraction (`core-archive/src/ntfs.rs`).
+  - Lists real mounted partitions and free space on Linux via `df -B1 -P` (`apps/server/src/fs_browse.rs`).
+  - Enforces owner-only `0o600` file permissions for `telegram_session.json` and `settings.json` on Unix.
 - **Telegram Orphan Segment Scanner & Cleaner (`core-telegram`, `apps/server/src/routes.rs`, `StorageOverviewView.tsx`)**: Added `POST /api/vaults/{vault_id}/orphans/scan` and `POST /api/vaults/{vault_id}/orphans/delete` to find and remove leftover internal StreamVault segment/manifest messages (`[StreamVault]`, `[StreamVault Manifest]`, `[SV-E2EE-V1] seg:`, `[SV-E2EE-V1] file`) from failed/retried uploads. Regular media, `td1:` (TeleDrive) captions, Senapati indexes, and catalog snapshots are never touched.
 - **2-layer safety guard & active-job lock for orphan cleanup**: Messages referenced by any Drive node (active or trashed), `pinned_catalog_msg_id`, or saved local checkpoint are disabled in the UI and filtered out server-side. Deleting orphans is also blocked with `409 Conflict` while the target vault has a running upload/backup job.
 - **Delete checkpoint with optional Telegram cleanup (`App.tsx`, `routes.rs`)**: Deleting a paused checkpoint now offers **Local only** or **Delete + N TG segs** (`DELETE /api/checkpoints/{job_key}?delete_remote=true`) with the same server-side protection against deleting referenced catalog messages.
-- **Seamless borderless titlebar (`apps/desktop` + `WindowTitlebar.tsx`)**: Replaces Windows 10's opaque black caption bar and protruding side frame with a unified `30px` Acrylic/Mica titlebar while keeping native Aero Snap, drop shadow, maximize work-area sizing, double-click maximize/restore, right-click system menu, and 8-direction resize handles.
+- **Seamless borderless Windows titlebar (`apps/desktop` + `WindowTitlebar.tsx`)**: Replaces Windows 10's opaque black caption bar and protruding side frame with a unified `30px` Acrylic/Mica titlebar while keeping native Aero Snap, drop shadow, maximize work-area sizing, double-click maximize/restore, right-click system menu, and 8-direction resize handles.
 - **Independent Windows Mica / Acrylic toggle**: Uses native `DWMWA_SYSTEMBACKDROP_TYPE` on Windows 11 and falls back to `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) on Windows 10.
 - **Native window & taskbar icon sync**: Changing the app icon in Appearance updates both the window icon and Windows taskbar icon via IPC.
 - **In-app update checker**: Automatically checks GitHub Releases on launch (silently ignoring offline/rate-limit errors) and supports manual checks with a release-notes dialog.
 - **Community & security docs**: Added `SECURITY.md` and `CONTRIBUTING.md`, updated README wording (`Pure-Rust Core + React 19 / TypeScript UI`), `api_id`/`api_hash` CLI guide, SHA-256 verification steps, interop baseline notes, and `FLOOD_WAIT` guidance.
 
 ### Improved
-- **Refined inverted Mica layering (`apps/web/src/index.css`, `App.tsx`)**: Outer frame (titlebar, header, left sidebar, right/bottom margin) is now darker and seamless via a single spread shadow around the workspace sheet, while the inner workspace sheet is more translucent so the blurred Acrylic/Mica backdrop glows softly inside.
-- **Tighter native Windows desktop corner scale**: Reduced oversized corner radii (`3xl/2xl/xl/lg/md` to `12/10/8/6/4px`) and switched primary frame, search bar, sidebar items, `+ New` button, and action buttons to crisper `rounded-lg` / `rounded-xl` geometry.
+- **Refined layered Mica surface (`apps/web/src/index.css`, `App.tsx`)**: Keeps the outer frame (titlebar, header, left sidebar) uniform and translucent over the native Windows Acrylic/Mica backdrop while raising the main workspace sheet with a darker frosted tint and subtle hairline border for clear visual separation.
+- **Tighter native desktop corner scale**: Reduced oversized corner radii (`3xl/2xl/xl/lg/md` to `12/10/8/6/4px`) on cards, panels, sidebar items, and action buttons while keeping the classic pill search bar and `16px` `+ New` button.
 - **UI & desktop smoothness**: Removed redundant double `backdrop-filter: blur()` on `.mica .sv-glass-bar`, stopped calling `SetWindowCompositionAttribute` and `evaluate_script` on every drag-resize pixel tick, cached Mica/icon IPC updates in `themeEngine.ts`, stopped SSE progress ticks from reopening a dismissed floating drawer, switched search-hit lookup to a memoized `Map`, and narrowed heavy `transition-all` rules to targeted `transition-[width]` / `transition-colors`.
 
 ### Security
 - **App PIN Lock (`apps/server/src/settings.rs`)**: Upgraded from static-salt SHA-256 to **PBKDF2-HMAC-SHA256** (`600,000` iterations, random 16-byte per-PIN salt, constant-time verify) with automatic migration from legacy hashes and exponential brute-force lockout after 5 consecutive failed attempts.
-- **Windows DPAPI session protection (`crates/core-telegram/src/session.rs`)**: Wraps `telegram_session.json` with Windows `CryptProtectData` / `CryptUnprotectData` (`SVDPAPI1:` envelope) and transparently migrates legacy plaintext JSON sessions.
+- **Windows DPAPI session protection (`crates/core-telegram/src/session.rs`)**: Wraps `telegram_session.json` with Windows `CryptProtectData` / `CryptUnprotectData` (`SVDPAPI1:` envelope) and transparently migrates legacy plaintext JSON sessions. On Unix/Linux, enforces owner-only `0o600` file permissions.
 - **Local Axum HTTP/SSE protection (`apps/server`)**: Enforces loopback `Host` and `Origin` / `Sec-Fetch-Site` validation plus a cryptographically random per-launch session token (`HttpOnly; SameSite=Strict` cookie bootstrapped via `?sv_token=`, immediately stripped from the URL bar).
 - **Archive extraction hardening (`crates/core-archive`)**: Blocks ZIP Slip (`..`), NUL bytes, drive letters and NTFS Alternate Data Streams (`:`), UNC prefixes, Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), and symlinks / NTFS reparse points, with unit tests.
 
@@ -35,26 +41,11 @@ All notable milestones in **StreamVault** are documented chronologically here so
 - **Checkpoint double-counting on resume (`apps/server/src/jobs.rs`, `core-catalog`, `core-telegram`)**: Tracked uploaded progress per segment index (`BTreeMap<u32, u64>`) and invalidated stale checkpoint segments from the divergence index onward on SHA-256 mismatch — fixing inflated displays like `65.8 GiB / 39.5 GiB · Seg 65/40` and sidebar `In-progress` totals.
 - **Pause mistakenly shown as `failed` (`core-archive/src/pingpong.rs`, `lib.rs`, `jobs.rs`)**: Preserved `ArchiveError::Cancelled` across the Ping-Pong consumer/producer channel boundary instead of wrapping it into `"I/O error: operation cancelled by user"`.
 - **Automatic `FILE_PART_MISSING` repair (`crates/core-telegram/src/transfer.rs`)**: Detects `FILE_PART_MISSING (value: N)` on `messages.sendMedia`, re-uploads missing 512 KiB part(s) from the in-memory segment buffer, and falls back to one fresh full segment upload if Telegram expired the upload session.
+- **Surfaced Telegram `FLOOD_WAIT`** in direct-upload progress and cleared stale transfer speed while Telegram waits.
 - **Windows 10 Acrylic blur & white rectangle**: Fixed the stale pre-maximize white rectangle using `with_no_redirection_bitmap(true)` and restored frosted dark Acrylic blur (`0x78000000`) instead of `0x00000000`.
 - **Liquid Glass toggle**: Temporarily locked `disabled` (`false`) with accurate UI copy and disabled cursor while Mica styling is refined.
 - **Backward compatibility verified**: Added regression tests confirming legacy `v0.1.0–v0.2.5` manifests (`100,000`-iteration PBKDF2) and `CatalogSnapshot` JSON (without `purged_*` tombstones and integer `access_hash`) still load, decrypt, and extract cleanly.
 - **Build reliability (`build.ps1`)**: Always rebuilds the React frontend before packaging and uses `--locked` Cargo builds.
-
----
-
-## [v1.2.4] - 2026-12-23 — In-App Update Check
-
-### Added
-- Automatic and manual stable GitHub Releases checks with a release-notes dialog. Download opens the official releases page; the running executable is not silently replaced.
-
-## [v1.1.0] - 2026-12-23 — Windows Mica, Resume Progress & FLOOD_WAIT
-
-### Added
-- Independent Windows DWM Mica background toggle, separate from Light, Dark and AMOLED themes.
-
-### Fixed
-- Restored checkpoint upload progress without counting resumed segments twice.
-- Surfaced Telegram `FLOOD_WAIT` in direct-upload progress and reset stale speed while Telegram waits.
 
 ---
 

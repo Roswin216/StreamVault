@@ -6,8 +6,8 @@ StreamVault handles sensitive user data including Telegram MTProto sessions, opt
 
 | Version | Supported |
 | --- | --- |
-| `v1.0.7` (latest) | Yes |
-| `v1.0.6` and earlier | Upgrade to `v1.0.7` |
+| `v1.1.0` (latest) | Yes |
+| `v0.2.x` and earlier | Upgrade to `v1.1.0` |
 
 ## Reporting a Vulnerability
 

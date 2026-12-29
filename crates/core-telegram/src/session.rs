@@ -144,6 +144,11 @@ impl JsonFileSession {
         let tmp = self.path.with_extension("json.tmp");
         {
             let mut file = File::create(&tmp).map_err(|e| JsonSessionError::Io(e.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+            }
             file.write_all(&bytes)
                 .map_err(|e| JsonSessionError::Io(e.to_string()))?;
             let _ = file.sync_all();
@@ -155,6 +160,11 @@ impl JsonFileSession {
             }
         }
         fs::rename(&tmp, &self.path).map_err(|e| JsonSessionError::Io(e.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
         Ok(())
     }
 }
@@ -405,6 +415,23 @@ mod tests {
 
         let reopened = JsonFileSession::open(&path).unwrap();
         assert_eq!(reopened.home_dc_id().unwrap(), 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_session_file_uses_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("streamvault_unix_sess_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("telegram_session.json");
+
+        let store = JsonFileSession::open(&path).unwrap();
+        store.persist(&SessionData::default()).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
 }
