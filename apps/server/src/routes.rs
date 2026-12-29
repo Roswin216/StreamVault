@@ -563,16 +563,21 @@ fn open_uri_in_os(url: &str) -> Result<(), String> {
 
 #[cfg(not(windows))]
 fn open_uri_in_os(url: &str) -> Result<(), String> {
-    let cmd = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(cmd)
-        .arg(url)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    match std::process::Command::new("xdg-open").arg(url).spawn() {
+        Ok(_) => Ok(()),
+        Err(xdg_err) => std::process::Command::new("gio")
+            .args(["open", url])
+            .spawn()
+            .map(|_| ())
+            .map_err(|gio_err| format!("xdg-open failed ({xdg_err}); gio open failed ({gio_err})")),
+    }
 }
 
 async fn ensure_saved_messages_vault(state: &AppState) {

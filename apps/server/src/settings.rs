@@ -428,6 +428,16 @@ impl SettingsStore {
             let _ = fs::remove_file(&self.path);
         }
         fs::rename(&tmp, &self.path)?;
+        #[cfg(unix)]
+        {
+            if let Some(parent) = self.path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Ok(dir) = fs::File::open(parent) {
+                        let _ = dir.sync_all();
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }

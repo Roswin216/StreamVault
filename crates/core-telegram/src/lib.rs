@@ -481,8 +481,37 @@ impl TelegramService {
 
     pub fn save_credentials(&self, creds: &TelegramCredentials) -> Result<()> {
         fs::create_dir_all(&self.data_dir)?;
-        let json = serde_json::to_string_pretty(creds)?;
-        fs::write(self.config_path(), json)?;
+        let json = serde_json::to_vec_pretty(creds)?;
+        let path = self.config_path();
+        let tmp = path.with_extension("json.tmp");
+        {
+            use std::io::Write;
+            let mut f = fs::File::create(&tmp)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+            f.write_all(&json)?;
+            let _ = f.sync_all();
+        }
+        #[cfg(windows)]
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        fs::rename(&tmp, &path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Ok(dir) = fs::File::open(parent) {
+                        let _ = dir.sync_all();
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

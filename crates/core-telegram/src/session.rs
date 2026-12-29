@@ -164,6 +164,13 @@ impl JsonFileSession {
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+            if let Some(parent) = self.path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Ok(dir) = File::open(parent) {
+                        let _ = dir.sync_all();
+                    }
+                }
+            }
         }
         Ok(())
     }

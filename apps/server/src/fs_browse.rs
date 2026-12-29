@@ -43,8 +43,21 @@ pub fn browse_local_fs(requested: Option<&str>) -> std::io::Result<FsBrowseRespo
         .map(|p| p.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty());
 
+    let rd = fs::read_dir(&current).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "Permission denied accessing '{}'. On Linux, mount external/protected drives in your file manager (or udisksctl) and verify folder permissions.",
+                    current.display()
+                ),
+            )
+        } else {
+            err
+        }
+    })?;
     let mut entries = Vec::new();
-    for entry_res in fs::read_dir(&current)? {
+    for entry_res in rd {
         let Ok(entry) = entry_res else {
             continue;
         };
@@ -167,6 +180,26 @@ fn list_drives() -> Vec<FsDriveInfo> {
                     total_bytes: total,
                 });
             }
+        }
+    }
+
+    if let Ok(home) = std::env::var("HOME") {
+        let hp = Path::new(&home);
+        if !home.is_empty() && hp.is_dir() && !seen.contains(&home) {
+            out.push(FsDriveInfo {
+                name: "Home".into(),
+                path: home,
+                free_bytes: out
+                    .iter()
+                    .find(|d| d.path == "/")
+                    .map(|d| d.free_bytes)
+                    .unwrap_or(0),
+                total_bytes: out
+                    .iter()
+                    .find(|d| d.path == "/")
+                    .map(|d| d.total_bytes)
+                    .unwrap_or(0),
+            });
         }
     }
 

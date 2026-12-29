@@ -101,6 +101,7 @@ apps/
 
 - **Windows x64:** Download **`StreamVault-v1.1.0-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
 - **Linux x64:** Download **`StreamVault-v1.1.0-linux-x64.tar.gz`**, extract, and run `./StreamVault` (or `./install.sh` to install binaries, icon, and `.desktop` entry into `~/.local`). Requires GTK 3 and WebKit2GTK 4.1 (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0` on Debian/Ubuntu 22.04+).
+  - *Linux notes:* Mount external/secondary drives with write permission via your file manager (`udisks`/polkit) before backing up or restoring to them. StreamVault stores data in `~/.streamvault` with `0o600` owner-only permissions and skips special files (FIFOs, sockets, device nodes, symlinks). On Wayland/NVIDIA setups where WebKitGTK shows a blank window, launch with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./StreamVault`.
 
 > **Verify checksum (SmartScreen note):** Release binaries are unsigned, so Windows SmartScreen may warn on first run. Compare against the `SHA256SUMS.txt` attached to every release:
 > ```powershell

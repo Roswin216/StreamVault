@@ -296,13 +296,14 @@ impl JobManager {
             return Err("Please select at least one file or folder to upload".into());
         }
 
-        // Validate all selected paths exist BEFORE inserting the job!
+        // Validate all selected paths exist and are readable BEFORE inserting the job!
         let mut input_paths = Vec::with_capacity(req.paths.len());
         for raw in &req.paths {
             let p = PathBuf::from(raw.trim());
             if !p.exists() {
                 return Err(format!("Path does not exist: {raw}"));
             }
+            probe_source_path_readable(&p)?;
             input_paths.push(p);
         }
 
@@ -391,13 +392,18 @@ impl JobManager {
                     if scan_cancel.load(Ordering::Relaxed) {
                         return Err("Cancelled".to_string());
                     }
-                    if root_item.is_file() {
-                        let meta = fs::metadata(&root_item).map_err(|e| e.to_string())?;
-                        let size = meta.len();
-                        let (ct, mt) = file_timestamps_secs(&meta);
+                    let Ok(root_meta) = fs::symlink_metadata(&root_item) else {
+                        continue;
+                    };
+                    if root_meta.file_type().is_symlink() {
+                        continue;
+                    }
+                    if root_meta.is_file() {
+                        let size = root_meta.len();
+                        let (ct, mt) = file_timestamps_secs(&root_meta);
                         total_bytes += size;
                         files.push((root_item, String::new(), size, ct, mt));
-                    } else if root_item.is_dir() {
+                    } else if root_meta.is_dir() {
                         let root_name = root_item
                             .file_name()
                             .and_then(|n| n.to_str())
@@ -908,6 +914,7 @@ impl JobManager {
             if !p.exists() {
                 return Err(format!("Source path does not exist: {trimmed}"));
             }
+            probe_source_path_readable(&p)?;
             source_paths.push(p);
         }
         if source_paths.is_empty() {
@@ -915,7 +922,7 @@ impl JobManager {
         }
         let primary_source_str = source_paths
             .iter()
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| normalize_source_key_path(p))
             .collect::<Vec<_>>()
             .join(" | ");
 
@@ -1153,6 +1160,9 @@ impl JobManager {
                 let mut stack: Vec<PathBuf> = Vec::new();
                 for sp in scan_paths {
                     if let Ok(meta) = fs::symlink_metadata(&sp) {
+                        if meta.file_type().is_symlink() {
+                            continue;
+                        }
                         if meta.is_dir() {
                             total_dirs += 1;
                             stack.push(sp);
@@ -1162,12 +1172,14 @@ impl JobManager {
                         }
                     }
                 }
+                let mut unreadable_dirs = 0u64;
                 let mut last_tick = Instant::now();
                 while let Some(dir) = stack.pop() {
                     if scan_cancel.load(Ordering::Relaxed) {
                         return Err(core_archive::error::ArchiveError::Cancelled);
                     }
                     let Ok(rd) = fs::read_dir(&dir) else {
+                        unreadable_dirs += 1;
                         continue;
                     };
                     for entry in rd.flatten() {
@@ -1195,10 +1207,17 @@ impl JobManager {
                                 j.files_total = total_files;
                                 j.dirs_total = total_dirs;
                                 j.bytes_total = total_bytes;
-                                j.phase = format!(
-                                    "Đang quét thư mục nguồn: {total_files} tệp ({:.2} GiB)...",
-                                    total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
-                                );
+                                j.phase = if unreadable_dirs > 0 {
+                                    format!(
+                                        "Đang quét thư mục nguồn: {total_files} tệp ({:.2} GiB) · bỏ qua {unreadable_dirs} thư mục thiếu quyền...",
+                                        total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+                                    )
+                                } else {
+                                    format!(
+                                        "Đang quét thư mục nguồn: {total_files} tệp ({:.2} GiB)...",
+                                        total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+                                    )
+                                };
                             });
                         }
                     }
@@ -1735,6 +1754,9 @@ impl JobManager {
             .clone()
             .ok_or_else(|| "Selected node has no ZIP64 archive manifest".to_string())?;
 
+        let out_dir = PathBuf::from(&req.output_dir);
+        probe_output_dir_writable(&out_dir)?;
+
         let job_id = Uuid::new_v4().to_string();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_notify = Arc::new(Notify::new());
@@ -1778,7 +1800,6 @@ impl JobManager {
         );
 
         let manager = self.clone();
-        let out_dir = PathBuf::from(&req.output_dir);
         let pass = req.passphrase.clone();
         let job_id_task = job_id.clone();
 
@@ -1907,6 +1928,114 @@ impl JobManager {
 
         self.attach_handle(&job_id, handle.abort_handle());
         Ok(info)
+    }
+}
+
+fn normalize_source_key_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+            return format!("{trimmed}\\");
+        }
+        if trimmed.is_empty() {
+            raw
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        let trimmed = raw.trim_end_matches('/');
+        if trimmed.is_empty() {
+            "/".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+}
+
+fn probe_source_path_readable(path: &std::path::Path) -> std::result::Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            format!(
+                "Không có quyền truy cập '{}' (Permission denied). Trên Linux, hãy mount ổ đĩa kèm quyền đọc/ghi trước.",
+                path.display()
+            )
+        } else {
+            format!("Không thể đọc '{}': {e}", path.display())
+        }
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "Đường dẫn nguồn '{}' là symlink; hãy chọn trực tiếp thư mục hoặc tệp đích.",
+            path.display()
+        ));
+    }
+    if meta.is_dir() {
+        fs::read_dir(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                format!(
+                    "Không có quyền đọc thư mục '{}' (Permission denied). Trên Linux, hãy kiểm tra quyền truy cập hoặc mount ổ đĩa trước khi sao lưu.",
+                    path.display()
+                )
+            } else {
+                format!("Không thể mở thư mục '{}': {e}", path.display())
+            }
+        })?;
+    } else if meta.is_file() {
+        fs::File::open(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                format!(
+                    "Không có quyền đọc tệp '{}' (Permission denied).",
+                    path.display()
+                )
+            } else {
+                format!("Không thể mở tệp '{}': {e}", path.display())
+            }
+        })?;
+    } else {
+        return Err(format!(
+            "Tệp đặc biệt '{}' (FIFO/socket/device) không được hỗ trợ để sao lưu.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn probe_output_dir_writable(dir: &std::path::Path) -> std::result::Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            format!(
+                "Không có quyền ghi vào '{}' (Permission denied). Trên Linux, hãy mount phân vùng với quyền ghi hoặc chọn thư mục khác (vd trong ~/ ).",
+                dir.display()
+            )
+        } else {
+            format!("Không thể tạo thư mục khôi phục '{}': {e}", dir.display())
+        }
+    })?;
+    let probe = dir.join(format!(".streamvault_write_probe_{}", Uuid::new_v4()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(f) => {
+            drop(f);
+            let _ = fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                Err(format!(
+                    "Không có quyền ghi vào '{}' (ổ đĩa chỉ đọc hoặc cần quyền mount). Trên Linux, kiểm tra quyền/udisks trước khi khôi phục.",
+                    dir.display()
+                ))
+            } else {
+                Err(format!(
+                    "Thư mục khôi phục '{}' không thể ghi: {e}",
+                    dir.display()
+                ))
+            }
+        }
     }
 }
 

@@ -433,8 +433,12 @@ pub fn restore_entry_metadata(path: &Path, meta: &EntryMetadata) -> io::Result<(
         }
     }
     if let Some(mode) = meta.unix_mode {
-        let perm = fs::Permissions::from_mode(mode & 0o7777);
-        fs::set_permissions(path, perm)?;
+        // Strip setuid/setgid bits (0o6000) for extraction safety and skip corrupt 0000 modes.
+        let safe_mode = mode & 0o1777;
+        if (safe_mode & 0o0777) != 0 {
+            let perm = fs::Permissions::from_mode(safe_mode);
+            fs::set_permissions(path, perm)?;
+        }
     }
     Ok(())
 }

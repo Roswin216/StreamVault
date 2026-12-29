@@ -985,10 +985,17 @@ impl CatalogStore {
         let path = self.entries_path(node_id);
         let tmp = path.with_extension("gz.tmp");
         let file = File::create(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        }
         let mut enc = GzEncoder::new(file, Compression::fast());
         serde_json::to_writer(&mut enc, entries)?;
-        enc.finish()?;
+        let file = enc.finish()?;
+        let _ = file.sync_all();
         replace_file(&tmp, &path)?;
+        sync_parent_dir(&path);
         Ok(())
     }
 
@@ -1266,12 +1273,37 @@ fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let data = serde_json::to_vec_pretty(value)?;
     {
         let mut f = File::create(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+        }
         f.write_all(&data)?;
         f.sync_all()?;
     }
     replace_file(&tmp, path)?;
+    sync_parent_dir(path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
     Ok(())
 }
+
+#[cfg(unix)]
+fn sync_parent_dir(path: &Path) {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Ok(dir) = File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_path: &Path) {}
 
 fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]

@@ -453,6 +453,21 @@ fn emit_win_state(window: &tao::window::Window, webview: &wry::WebView) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    {
+        // Work around blank/corrupt WebKitGTK surfaces on Wayland & NVIDIA setups
+        // unless the user explicitly configured the renderer themselves.
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            let is_wayland = std::env::var("XDG_SESSION_TYPE")
+                .map(|v| v.eq_ignore_ascii_case("wayland"))
+                .unwrap_or(false);
+            let has_nvidia = std::path::Path::new("/dev/nvidia0").exists();
+            if is_wayland || has_nvidia {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            }
+        }
+    }
+
     let data_dir = default_data_dir();
     let webview_data_dir = data_dir.join("webview2");
     std::fs::create_dir_all(&webview_data_dir)?;

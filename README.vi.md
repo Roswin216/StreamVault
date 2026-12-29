@@ -70,6 +70,7 @@ flowchart LR
 
 - **Windows x64:** Tải gói **`StreamVault-v1.1.0-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
 - **Linux x64:** Tải gói **`StreamVault-v1.1.0-linux-x64.tar.gz`**, giải nén rồi chạy `./StreamVault` (hoặc chạy `./install.sh` để cài vào `~/.local/bin` kèm icon và `.desktop` entry). Cần có GTK 3 và WebKit2GTK 4.1 (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0` trên Debian/Ubuntu 22.04+).
+  - *Lưu ý Linux:* Nếu lưu/khôi phục sang ổ đĩa khác, hãy mount ổ đĩa đó kèm quyền ghi qua trình quản lý tệp (`udisks`/polkit) trước. Dữ liệu nằm ở `~/.streamvault` với quyền `0o600` (chỉ chủ sở hữu), tự bỏ qua FIFO/socket/symlink/device node. Nếu WebKitGTK trắng màn hình trên Wayland/NVIDIA, chạy bằng `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./StreamVault`.
 
 > **Kiểm tra mã băm SHA-256 (lưu ý SmartScreen):** File `.exe` chưa có chữ ký số EV nên Windows SmartScreen có thể cảnh báo lần đầu. Đối chiếu với file `SHA256SUMS.txt` đính kèm trên trang Release:
 > ```powershell
