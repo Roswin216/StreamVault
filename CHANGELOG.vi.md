@@ -6,18 +6,30 @@ Tất cả các mốc phát triển quan trọng của **StreamVault** được 
 
 ---
 
-## [v1.3.7] - 2026-12-25 — Thanh tiêu đề Mica/Acrylic liền mạch, đồng bộ icon native & kiểm tra cập nhật
+## [v1.0.6] - 2026-12-29 — Sửa lỗi Checkpoint & Upload, tăng cường bảo mật & thanh tiêu đề liền mạch
+
+> **Lưu ý:** Tag `v1.3.7` trước đó bị đánh nhầm số phiên bản và được thay thế bằng **`v1.0.6`** (kèm toàn bộ bản vá lỗi và bảo mật dưới đây).
 
 ### Tính năng mới
 - **Thanh tiêu đề liền mạch không viền đen (`apps/desktop` + `WindowTitlebar.tsx`)**: Thay thanh caption đen mặc định và viền lòi 2 bên trên Windows 10 bằng thanh tiêu đề `30px` dùng chung nền Acrylic/Mica, giữ nguyên Aero Snap, bóng đổ native, vùng làm việc maximize chuẩn, double-click phóng to/thu nhỏ, menu chuột phải hệ thống và vùng kéo resize 8 hướng.
 - **Công tắc nền Mica độc lập**: Dùng `DWMWA_SYSTEMBACKDROP_TYPE` native trên Windows 11 và tự fallback sang `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) trên Windows 10.
 - **Đồng bộ icon ứng dụng native**: Đổi App Icon trong Appearance sẽ cập nhật cả icon cửa sổ lẫn taskbar Windows qua IPC.
 - **Kiểm tra cập nhật trong ứng dụng**: Tự động kiểm tra GitHub Releases khi mở app (ẩn lỗi mạng/rate-limit ở chế độ nền) và hỗ trợ kiểm tra thủ công kèm hộp thoại ghi chú phát hành.
+- **Tài liệu bảo mật & cộng đồng**: Thêm `SECURITY.md` và `CONTRIBUTING.md`, cập nhật mô tả trung thực (`Lõi Pure Rust + Giao diện React 19 / TypeScript`), hướng dẫn lấy `api_id`/`api_hash` cho CLI, hướng dẫn kiểm tra `SHA256SUMS.txt`, lưu ý tương thích TeleDrive và `FLOOD_WAIT`.
+
+### Bảo mật
+- **Khóa mã PIN (`apps/server/src/settings.rs`)**: Nâng cấp từ SHA-256 salt tĩnh lên **PBKDF2-HMAC-SHA256** (`600,000` vòng, salt ngẫu nhiên 16 byte mỗi mã PIN, so sánh constant-time), tự nâng cấp hash cũ khi mở khóa thành công và khóa tạm theo cấp số nhân sau 5 lần nhập sai liên tiếp.
+- **Mã hóa session Telegram bằng Windows DPAPI (`crates/core-telegram/src/session.rs`)**: Bọc `telegram_session.json` qua `CryptProtectData` / `CryptUnprotectData` (`SVDPAPI1:`) gắn chặt với tài khoản Windows hiện tại, tự chuyển đổi file JSON plaintext cũ.
+- **Bảo vệ Axum HTTP/SSE nội bộ (`apps/server`)**: Kiểm tra `Host` loopback, `Origin` / `Sec-Fetch-Site` và yêu cầu token phiên ngẫu nhiên mỗi lần mở app (cookie `HttpOnly; SameSite=Strict` cấp qua `?sv_token=` và xóa ngay khỏi thanh địa chỉ).
+- **Chống ZIP Slip & tên thiết bị Windows (`crates/core-archive`)**: Chặn `..`, ký tự NUL, ký tự ổ đĩa / NTFS ADS (`:`), đường dẫn UNC, tên thiết bị Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), symlink / reparse point kèm unit test đầy đủ.
 
 ### Sửa lỗi
-- **Blur Acrylic & mảng trắng trên Windows 10**: Xóa hẳn mảng trắng khi maximize bằng `with_no_redirection_bitmap(true)` và khôi phục tint tối `0x78000000` (trước đó `0x00000000` làm Windows 10 21H2 tắt hẳn blur thành trong suốt trơn).
+- **Sửa lỗi cộng dồn Checkpoint khi resume (`apps/server/src/jobs.rs`, `core-catalog`, `core-telegram`)**: Theo dõi tiến độ theo từng chỉ số mảnh (`BTreeMap<u32, u64>`) và tự hủy các mảnh checkpoint cũ từ vị trí lệch SHA-256 trở đi — hết hẳn tình trạng hiển thị `65.8 GiB / 39.5 GiB · Seg 65/40` và sai tổng `In-progress` ở sidebar.
+- **Sửa lỗi bấm Tạm dừng lại báo `failed` (`core-archive/src/pingpong.rs`, `lib.rs`, `jobs.rs`)**: Giữ nguyên `ArchiveError::Cancelled` xuyên qua kênh Ping-Pong thay vì bị gói thành `"I/O error: operation cancelled by user"`.
+- **Tự sửa lỗi `FILE_PART_MISSING` (`crates/core-telegram/src/transfer.rs`)**: Khi `messages.sendMedia` trả về `FILE_PART_MISSING (value: N)`, tự tải bù mảnh 512 KiB bị thiếu trực tiếp từ RAM; nếu Telegram hết hạn phiên upload thì tự upload lại mảnh 1 lần với `file_id` mới.
+- **Blur Acrylic & mảng trắng trên Windows 10**: Xóa hẳn mảng trắng khi maximize bằng `with_no_redirection_bitmap(true)` và khôi phục tint tối `0x78000000` (trước đó `0x00000000` làm tắt hẳn blur).
 - **Công tắc Liquid Glass**: Tạm khóa (`false`, `disabled`) kèm mô tả rõ ràng và con trỏ `not-allowed` trong lúc hoàn thiện nền Mica.
-- **Checkpoint resume & `FLOOD_WAIT`**: Khôi phục tiến độ upload từ checkpoint mà không cộng trùng segment đã tải; hiển thị trạng thái tạm dừng `FLOOD_WAIT` và đặt lại tốc độ cũ trong cả app lẫn CLI.
+- **Kiểm tra tương thích ngược**: Bổ sung test xác nhận manifest cũ (`v0.1.0–v0.2.5`, PBKDF2 `100,000` vòng) và `CatalogSnapshot` cũ (chưa có `purged_*`, `access_hash` kiểu số nguyên) vẫn tải, giải mã và giải nén bình thường.
 - **Ổn định build (`build.ps1`)**: Luôn build lại frontend trước khi đóng gói và chạy Cargo với `--locked`.
 
 ---

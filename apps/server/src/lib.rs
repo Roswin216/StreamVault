@@ -17,6 +17,20 @@ pub struct AppState {
     pub telegram: TelegramService,
     pub jobs: JobManager,
     pub settings: SettingsStore,
+    pub session_token: String,
+}
+
+fn generate_session_token() -> std::io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| std::io::Error::other(format!("RNG failed: {e}")))?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    Ok(out)
 }
 
 impl AppState {
@@ -34,25 +48,31 @@ impl AppState {
             vpn_endpoint: s.vpn_endpoint,
         });
         let jobs = JobManager::new();
+        let session_token = generate_session_token()?;
         Ok(Self {
             catalog,
             telegram,
             jobs,
             settings,
+            session_token,
         })
     }
 }
 
-/// Bind and serve StreamVault HTTP/SSE API + embedded React UI.
-/// Returns the bound `SocketAddr` and server future so callers (CLI or tests) can launch
-/// a native Edge/Chrome `--app` desktop window as soon as the port is listening.
-pub async fn bind_server(
+/// Bind and serve StreamVault HTTP/SSE API + embedded React UI with a per-launch random
+/// session token (`?sv_token=<token>` sets an `HttpOnly; SameSite=Strict` cookie).
+pub async fn bind_server_with_token(
     data_dir: PathBuf,
     host: &str,
     port: u16,
-) -> std::io::Result<(SocketAddr, tokio::task::JoinHandle<std::io::Result<()>>)> {
+) -> std::io::Result<(
+    SocketAddr,
+    String,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+)> {
     let state = AppState::open(data_dir)
         .map_err(|e| std::io::Error::other(format!("failed to open StreamVault state: {e}")))?;
+    let token = state.session_token.clone();
     let app = routes::build_router(state);
     let addr: SocketAddr = format!("{host}:{port}")
         .parse()
@@ -62,5 +82,15 @@ pub async fn bind_server(
     let local_addr = listener.local_addr()?;
 
     let handle = tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok((local_addr, handle))
+    Ok((local_addr, token, handle))
+}
+
+/// Backwards-compatible wrapper around [`bind_server_with_token`].
+pub async fn bind_server(
+    data_dir: PathBuf,
+    host: &str,
+    port: u16,
+) -> std::io::Result<(SocketAddr, tokio::task::JoinHandle<std::io::Result<()>>)> {
+    let (addr, _token, handle) = bind_server_with_token(data_dir, host, port).await?;
+    Ok((addr, handle))
 }

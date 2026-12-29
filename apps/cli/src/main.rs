@@ -329,9 +329,9 @@ async fn run(data_dir: PathBuf, command: Commands) -> Result<(), Box<dyn std::er
             port,
             no_browser,
         } => {
-            let (addr, server_handle) =
-                streamvault_server::bind_server(data_dir.clone(), &host, port).await?;
-            let url = format!("http://{addr}");
+            let (addr, token, server_handle) =
+                streamvault_server::bind_server_with_token(data_dir.clone(), &host, port).await?;
+            let url = format!("http://{addr}/?sv_token={token}");
             println!("StreamVault Desktop/Web UI running at {url}");
             println!("Data directory: {}", data_dir.display());
             println!("Press Ctrl+C to stop.");
@@ -602,6 +602,11 @@ async fn run(data_dir: PathBuf, command: Commands) -> Result<(), Box<dyn std::er
                             "\r[seg #{segment_index:03}] uploaded {} | tg:{telegram_msg_id} | sha256={}..",
                             fmt_bytes(bytes),
                             &sha256[..16]
+                        );
+                    }
+                    SegmentUploadEvent::SegmentInvalidated { from_index } => {
+                        eprintln!(
+                            "\r[seg #{from_index:03}] checkpoint mismatch — re-uploading from segment #{from_index:03}"
                         );
                     }
                     SegmentUploadEvent::FloodWait { secs } => {

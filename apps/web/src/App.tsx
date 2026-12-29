@@ -218,6 +218,15 @@ export default function App() {
     [notify]
   )
 
+  // Strip one-time local session bootstrap token from URL bar (already stored in HttpOnly cookie).
+  useEffect(() => {
+    if (window.location.search.includes('sv_token=')) {
+      const clean = new URL(window.location.href)
+      clean.searchParams.delete('sv_token')
+      window.history.replaceState({}, '', clean.pathname + clean.search + clean.hash)
+    }
+  }, [])
+
   // Load persisted settings from backend on startup
   useEffect(() => {
     api
@@ -1412,7 +1421,7 @@ export default function App() {
                 savedApiId={status?.saved_api_id}
                 vaults={status?.vaults ?? []}
                 activeVaultId={activeVaultId}
-                version={status?.version ?? '1.3.7'}
+                version={status?.version ?? '1.0.6'}
                 checkingUpdates={checkingUpdates}
                 onCheckUpdates={() => void checkForUpdates(true)}
                 onUpdateSettings={updateSettings}
@@ -2356,6 +2365,14 @@ export default function App() {
               } else {
                 setPinError(true)
                 setPinUnlockInput('')
+                if (res.retry_after_secs) {
+                  notify(
+                    lang === 'vi'
+                      ? `Nhập sai quá nhiều lần — thử lại sau ${res.retry_after_secs}s`
+                      : `Too many failed attempts — retry in ${res.retry_after_secs}s`,
+                    true
+                  )
+                }
               }
             }}
             className="w-full max-w-xs space-y-4 rounded-3xl border border-border bg-surface p-6 text-center shadow-2xl"
@@ -2413,7 +2430,7 @@ export default function App() {
       {updateInfo && (
         <UpdateDialog
           lang={lang}
-          currentVersion={status?.version ?? '1.3.7'}
+          currentVersion={status?.version ?? '1.0.6'}
           version={updateInfo.version}
           notes={updateInfo.notes}
           onLater={() => setUpdateInfo(null)}

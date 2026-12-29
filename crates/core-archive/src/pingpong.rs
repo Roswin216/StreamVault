@@ -174,7 +174,10 @@ impl PingPongWriter {
         self.full_tx.take();
         if let Some(handle) = self.consumer_handle.take() {
             match handle.join() {
-                Ok(Err(err)) => io::Error::other(err.to_string()),
+                Ok(Err(ArchiveError::Cancelled)) => {
+                    io::Error::new(io::ErrorKind::Interrupted, ArchiveError::Cancelled)
+                }
+                Ok(Err(err)) => io::Error::other(err),
                 Ok(Ok(_)) => io::Error::new(
                     io::ErrorKind::BrokenPipe,
                     "ping-pong consumer exited unexpectedly",

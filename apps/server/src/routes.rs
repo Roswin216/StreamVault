@@ -1,6 +1,7 @@
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
@@ -103,7 +104,134 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/jobs/{job_id}/cancel", post(cancel_job))
         // Embedded React SPA
         .fallback(serve_spa)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            enforce_local_security,
+        ))
         .with_state(state)
+}
+
+fn ct_eq_str(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h == "127.0.0.1" || h == "localhost" || h == "[::1]" {
+        return true;
+    }
+    if let Some(rest) = h.strip_prefix("127.0.0.1:") {
+        return rest.parse::<u16>().is_ok();
+    }
+    if let Some(rest) = h.strip_prefix("localhost:") {
+        return rest.parse::<u16>().is_ok();
+    }
+    if let Some(rest) = h.strip_prefix("[::1]:") {
+        return rest.parse::<u16>().is_ok();
+    }
+    false
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("http://") {
+        is_loopback_host(rest)
+    } else if let Some(rest) = lower.strip_prefix("https://") {
+        is_loopback_host(rest)
+    } else {
+        false
+    }
+}
+
+fn extract_query_param(query: Option<&str>, key: &str) -> Option<String> {
+    let q = query?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    for val in headers.get_all(header::COOKIE) {
+        let Ok(s) = val.to_str() else { continue };
+        for part in s.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=') {
+                if k.trim() == name {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn enforce_local_security(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let headers = req.headers();
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        if !is_loopback_host(host) {
+            return (StatusCode::FORBIDDEN, "Forbidden host header").into_response();
+        }
+    }
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !is_loopback_origin(origin) {
+            return (StatusCode::FORBIDDEN, "Cross-origin request blocked").into_response();
+        }
+    }
+    if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        if site.eq_ignore_ascii_case("cross-site") {
+            return (StatusCode::FORBIDDEN, "Cross-site request blocked").into_response();
+        }
+    }
+
+    let path = req.uri().path();
+    let expected = &state.session_token;
+    let query_token = extract_query_param(req.uri().query(), "sv_token");
+    let query_valid = query_token
+        .as_deref()
+        .is_some_and(|t| ct_eq_str(t, expected));
+
+    if path.starts_with("/api/") {
+        let header_valid = headers
+            .get("x-streamvault-token")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| ct_eq_str(t, expected));
+        let cookie_valid = extract_cookie(headers, "sv_session")
+            .as_deref()
+            .is_some_and(|t| ct_eq_str(t, expected));
+        if !(query_valid || header_valid || cookie_valid) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Unauthorized local session" })),
+            )
+                .into_response();
+        }
+        return next.run(req).await;
+    }
+
+    let mut resp = next.run(req).await;
+    if query_valid {
+        if let Ok(cookie) =
+            format!("sv_session={expected}; HttpOnly; SameSite=Strict; Path=/").parse()
+        {
+            resp.headers_mut().append(header::SET_COOKIE, cookie);
+        }
+    }
+    resp
 }
 
 async fn serve_spa(uri: axum::http::Uri) -> Response {
@@ -707,11 +835,20 @@ struct VerifyPinReq {
     pin: String,
 }
 
-async fn verify_app_pin(
-    State(state): State<AppState>,
-    Json(req): Json<VerifyPinReq>,
-) -> Json<serde_json::Value> {
-    Json(json!({ "ok": state.settings.verify_pin(&req.pin) }))
+async fn verify_app_pin(State(state): State<AppState>, Json(req): Json<VerifyPinReq>) -> Response {
+    match state.settings.verify_pin(&req.pin) {
+        crate::settings::PinVerifyResult::Ok => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        crate::settings::PinVerifyResult::Invalid => {
+            (StatusCode::OK, Json(json!({ "ok": false }))).into_response()
+        }
+        crate::settings::PinVerifyResult::LockedOut { retry_after_secs } => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "ok": false, "retry_after_secs": retry_after_secs })),
+        )
+            .into_response(),
+    }
 }
 
 fn dir_size_bytes(path: &std::path::Path) -> u64 {
@@ -1531,4 +1668,40 @@ async fn cancel_job(
 ) -> Json<serde_json::Value> {
     let cancelled = state.jobs.cancel(&job_id);
     Json(json!({ "ok": cancelled }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_and_token_helpers_block_cross_origin_requests() {
+        assert!(is_loopback_host("127.0.0.1:7878"));
+        assert!(is_loopback_host("localhost:5173"));
+        assert!(is_loopback_host("[::1]:7878"));
+        assert!(!is_loopback_host("evil.com"));
+        assert!(!is_loopback_host("127.0.0.1.evil.com:7878"));
+
+        assert!(is_loopback_origin("http://127.0.0.1:7878"));
+        assert!(is_loopback_origin("http://localhost:5173"));
+        assert!(!is_loopback_origin("https://evil.example"));
+
+        assert!(ct_eq_str("secret123", "secret123"));
+        assert!(!ct_eq_str("secret123", "secret124"));
+        assert!(!ct_eq_str("short", "longer"));
+
+        assert_eq!(
+            extract_query_param(Some("a=1&sv_token=deadbeef&b=2"), "sv_token").as_deref(),
+            Some("deadbeef")
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            "other=1; sv_session=cafe1234; foo=bar".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_cookie(&headers, "sv_session").as_deref(),
+            Some("cafe1234")
+        );
+    }
 }

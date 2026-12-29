@@ -204,3 +204,84 @@ fn encrypted_aes256_gcm_segmented_roundtrip() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn legacy_100k_iterations_manifest_and_zip64_still_decrypt_and_extract() {
+    use core_archive::crypto::{ArchiveEncryptionMeta, SegmentCrypto};
+    use core_archive::extract::extract_zip64_reader;
+    use core_archive::manifest::{ArchiveManifest, SegmentRecord, MANIFEST_FORMAT_VERSION};
+
+    let root = unique_temp_dir("legacy100k");
+    let src = root.join("old_v010_data");
+    fs::create_dir_all(&src).unwrap();
+    let payload =
+        b"Archive created by StreamVault v0.1.0 with 100k PBKDF2 iterations!\n".repeat(400);
+    fs::write(src.join("notes.txt"), &payload).unwrap();
+
+    // Simulate a legacy v0.1.0-v0.2.1 manifest with 100,000 PBKDF2 iterations.
+    let legacy_meta = ArchiveEncryptionMeta {
+        algorithm: "aes-256-gcm".into(),
+        kdf: "pbkdf2-hmac-sha256".into(),
+        iterations: 100_000,
+        salt_hex: "00112233445566778899aabbccddeeff".into(),
+        nonce_prefix_hex: "aabbccddeeff0011".into(),
+    };
+    let legacy_crypto = SegmentCrypto::from_meta("legacy-pass", &legacy_meta).unwrap();
+    let seg_dir = root.join("legacy_segs");
+    let sink = DiskSegmentSink::new(seg_dir.clone(), "legacy_backup".into()).unwrap();
+    let opts = PackOptions {
+        segment_size: 4096,
+        encryption_passphrase: Some("legacy-pass".into()),
+        encryption_meta_override: Some(legacy_meta.clone()),
+        skip_unreadable: false,
+        ..PackOptions::default()
+    };
+    let pack_res =
+        pack_directory_to_sink::<_, fn(PackProgress<'_>)>(&src, "legacy_backup", opts, sink, None)
+            .unwrap();
+
+    // Verify manifest JSON omits optional newer fields cleanly.
+    let v1_manifest = ArchiveManifest {
+        format_version: MANIFEST_FORMAT_VERSION,
+        archive_name: pack_res.manifest.archive_name.clone(),
+        segment_size_limit: pack_res.manifest.segment_size_limit,
+        total_archive_bytes: pack_res.manifest.total_archive_bytes,
+        total_archive_sha256: pack_res.manifest.total_archive_sha256.clone(),
+        file_count: pack_res.manifest.file_count,
+        dir_count: pack_res.manifest.dir_count,
+        skipped_count: pack_res.manifest.skipped_count,
+        original_bytes: pack_res.manifest.original_bytes,
+        compressed_payload_bytes: pack_res.manifest.compressed_payload_bytes,
+        encryption: Some(legacy_meta),
+        segments: pack_res
+            .manifest
+            .segments
+            .iter()
+            .map(|s| SegmentRecord {
+                index: s.index,
+                offset: s.offset,
+                size: s.size,
+                sha256: s.sha256.clone(),
+                target: s.target.clone(),
+                telegram_msg_id: None,
+            })
+            .collect(),
+    };
+    let manifest_path = seg_dir.join("legacy_backup.manifest.json");
+    v1_manifest.save_to_file(&manifest_path).unwrap();
+
+    let (mut reader, loaded) =
+        SegmentedReader::from_manifest_with_passphrase(&manifest_path, true, Some("legacy-pass"))
+            .unwrap();
+    assert_eq!(loaded.encryption.unwrap().iterations, 100_000);
+    assert_eq!(legacy_crypto.meta().iterations, 100_000);
+
+    let out_dir = root.join("legacy_out");
+    let erep = extract_zip64_reader(&mut reader, &out_dir).unwrap();
+    assert_eq!(erep.files_extracted, 1);
+    assert_eq!(
+        fs::read(out_dir.join("old_v010_data").join("notes.txt")).unwrap(),
+        payload
+    );
+    let _ = fs::remove_dir_all(&root);
+}

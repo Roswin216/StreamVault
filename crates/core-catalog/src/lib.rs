@@ -1110,6 +1110,25 @@ impl CatalogStore {
         self.flush_checkpoints()
     }
 
+    /// Remove checkpointed segments at or after `from_index` when a resumed stream diverges
+    /// from the previously uploaded byte stream, preventing stale segments from inflating totals.
+    pub fn invalidate_checkpoint_from(&self, job_key: &str, from_index: u32) -> Result<usize> {
+        let removed = {
+            let mut guard = self.state.write().expect("catalog lock");
+            let Some(cp) = guard.checkpoints.get_mut(job_key) else {
+                return Ok(0);
+            };
+            let before = cp.uploaded_segments.len();
+            cp.uploaded_segments.retain(|&idx, _| idx < from_index);
+            cp.updated_at = unix_now();
+            before - cp.uploaded_segments.len()
+        };
+        if removed > 0 {
+            self.flush_checkpoints()?;
+        }
+        Ok(removed)
+    }
+
     pub fn list_checkpoints(&self) -> Vec<UploadCheckpoint> {
         let guard = self.state.read().expect("catalog lock");
         let mut list: Vec<UploadCheckpoint> = guard.checkpoints.values().cloned().collect();
@@ -1375,5 +1394,64 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn legacy_snapshot_and_checkpoint_invalidation_work() {
+        let dir = temp_dir("legacy_snap");
+        let store = CatalogStore::open(&dir).unwrap();
+
+        // Simulate legacy v0.1.0 CatalogSnapshot without purged_* fields and integer access_hash.
+        let legacy_snap = serde_json::json!({
+            "format_version": 1,
+            "updated_at": 1700000000,
+            "vaults": [{
+                "id": "tg-legacy",
+                "name": "Legacy Channel",
+                "kind": "telegram_channel",
+                "peer_id": -1001234567890i64,
+                "access_hash": 987654321i64,
+                "created_at": 1700000000
+            }],
+            "nodes": []
+        });
+        let (vm, _) = store
+            .merge_snapshot_json(&serde_json::to_vec(&legacy_snap).unwrap())
+            .unwrap();
+        assert_eq!(vm, 1);
+        assert_eq!(
+            store.get_vault("tg-legacy").unwrap().access_hash,
+            Some(987654321)
+        );
+
+        // Verify invalidate_checkpoint_from drops stale segments >= from_index only.
+        for idx in 1..=5u32 {
+            store
+                .record_checkpoint_segment(
+                    "job1",
+                    "tg-legacy",
+                    "arch",
+                    "src",
+                    1024,
+                    RemoteSegment {
+                        index: idx,
+                        offset: (idx as u64 - 1) * 1024,
+                        size: 1024,
+                        sha256: format!("sha-{idx}"),
+                        file_name: format!("arch.zip.{idx:03}"),
+                        telegram_msg_id: Some(idx as i32),
+                        local_path: None,
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(store.invalidate_checkpoint_from("job1", 3).unwrap(), 3);
+        let cp = store.get_checkpoint("job1").unwrap();
+        assert_eq!(cp.uploaded_segments.len(), 2);
+        assert!(cp.uploaded_segments.contains_key(&1));
+        assert!(cp.uploaded_segments.contains_key(&2));
+        assert!(!cp.uploaded_segments.contains_key(&3));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

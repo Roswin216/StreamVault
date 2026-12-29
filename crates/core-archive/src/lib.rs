@@ -173,67 +173,78 @@ where
         cancel: options.cancel,
     };
 
+    let pack_cancel = state.cancel.clone();
     let multi_source = sources.len() > 1;
     let mut used_root_names: HashSet<String> = HashSet::new();
 
-    for source_path in sources {
-        if state.is_cancelled() {
-            return Err(ArchiveError::Cancelled);
-        }
-        let source_ext = to_extended_path(source_path)?;
-        let root_meta = fs::symlink_metadata(&source_ext)?;
+    let walk_res: Result<()> = (|| {
+        for source_path in sources {
+            if state.is_cancelled() {
+                return Err(ArchiveError::Cancelled);
+            }
+            let source_ext = to_extended_path(source_path)?;
+            let root_meta = fs::symlink_metadata(&source_ext)?;
 
-        if root_meta.is_dir() {
-            let root_prefix = if options.include_root_dir || multi_source {
+            if root_meta.is_dir() {
+                let root_prefix = if options.include_root_dir || multi_source {
+                    let raw_name = source_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(archive_name);
+                    let folder_name = deduplicate_entry_name(raw_name, &mut used_root_names);
+                    let root_entry_meta = read_entry_metadata(&root_meta);
+                    zip_writer.add_directory(&folder_name, root_entry_meta)?;
+                    state.dirs_packed += 1;
+                    state.record_entry(ArchiveEntrySummary {
+                        path: format!("{folder_name}/"),
+                        is_dir: true,
+                        size: 0,
+                        compressed_size: 0,
+                        mtime: root_entry_meta.timestamps.mtime,
+                        ctime: root_entry_meta.timestamps.ctime,
+                    });
+                    folder_name
+                } else {
+                    String::new()
+                };
+
+                walk_and_pack(
+                    &source_ext,
+                    &root_prefix,
+                    &mut zip_writer,
+                    &mut state,
+                    &mut on_progress,
+                )?;
+            } else if root_meta.is_file() {
                 let raw_name = source_path
                     .file_name()
                     .and_then(|s| s.to_str())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(archive_name);
-                let folder_name = deduplicate_entry_name(raw_name, &mut used_root_names);
-                let root_entry_meta = read_entry_metadata(&root_meta);
-                zip_writer.add_directory(&folder_name, root_entry_meta)?;
-                state.dirs_packed += 1;
-                state.record_entry(ArchiveEntrySummary {
-                    path: format!("{folder_name}/"),
-                    is_dir: true,
-                    size: 0,
-                    compressed_size: 0,
-                    mtime: root_entry_meta.timestamps.mtime,
-                    ctime: root_entry_meta.timestamps.ctime,
-                });
-                folder_name
-            } else {
-                String::new()
-            };
-
-            walk_and_pack(
-                &source_ext,
-                &root_prefix,
-                &mut zip_writer,
-                &mut state,
-                &mut on_progress,
-            )?;
-        } else if root_meta.is_file() {
-            let raw_name = source_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("file.bin");
-            let file_name = deduplicate_entry_name(raw_name, &mut used_root_names);
-            pack_single_file(
-                &source_ext,
-                &file_name,
-                &root_meta,
-                &mut zip_writer,
-                &mut state,
-                &mut on_progress,
-            )?;
+                    .unwrap_or("file.bin");
+                let file_name = deduplicate_entry_name(raw_name, &mut used_root_names);
+                pack_single_file(
+                    &source_ext,
+                    &file_name,
+                    &root_meta,
+                    &mut zip_writer,
+                    &mut state,
+                    &mut on_progress,
+                )?;
+            }
         }
+        Ok(())
+    })();
+    if let Err(err) = walk_res {
+        return Err(normalize_cancel_error(err, &pack_cancel));
     }
 
-    let (ping_pong_writer, zip_summary) = zip_writer.finish()?;
-    let pp_summary = ping_pong_writer.finish()?;
+    let (ping_pong_writer, zip_summary) = zip_writer
+        .finish()
+        .map_err(|err| normalize_cancel_error(err, &pack_cancel))?;
+    let pp_summary = ping_pong_writer
+        .finish()
+        .map_err(|err| normalize_cancel_error(err, &pack_cancel))?;
 
     debug_assert_eq!(zip_summary.total_archive_bytes, pp_summary.total_bytes);
 
@@ -257,6 +268,25 @@ where
         skipped: state.skipped,
         entries: state.entries,
     })
+}
+
+fn normalize_cancel_error(err: ArchiveError, cancel: &Option<Arc<AtomicBool>>) -> ArchiveError {
+    if matches!(err, ArchiveError::Cancelled)
+        || cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
+    {
+        return ArchiveError::Cancelled;
+    }
+    if let ArchiveError::Io(ref io_err) = err {
+        if io_err.kind() == std::io::ErrorKind::Interrupted
+            && io_err
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<ArchiveError>())
+                .is_some_and(|e| matches!(e, ArchiveError::Cancelled))
+        {
+            return ArchiveError::Cancelled;
+        }
+    }
+    err
 }
 
 fn deduplicate_entry_name(raw: &str, used: &mut HashSet<String>) -> String {

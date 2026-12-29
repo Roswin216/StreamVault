@@ -474,9 +474,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
             rt.block_on(async move {
-                match streamvault_server::bind_server(server_data_dir, "127.0.0.1", 0).await {
-                    Ok((addr, handle)) => {
-                        let _ = addr_tx.send(Ok(format!("http://{addr}")));
+                match streamvault_server::bind_server_with_token(server_data_dir, "127.0.0.1", 0)
+                    .await
+                {
+                    Ok((addr, token, handle)) => {
+                        let _ = addr_tx.send(Ok(format!("http://{addr}/?sv_token={token}")));
                         let _ = handle.await;
                     }
                     Err(e) => {

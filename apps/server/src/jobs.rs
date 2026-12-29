@@ -13,7 +13,7 @@ use core_telegram::transfer::{
 use core_telegram::TelegramService;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -1280,7 +1280,16 @@ impl JobManager {
             let job_key_blocking = job_key.clone();
             let is_telegram = tg_target.is_some();
 
-            let completed_uploaded_bytes = Arc::new(AtomicU64::new(cp_uploaded_bytes));
+            let initial_uploaded_map: BTreeMap<u32, u64> = existing_cp_snap
+                .as_ref()
+                .map(|c| {
+                    c.uploaded_segments
+                        .iter()
+                        .map(|(&idx, seg)| (idx, seg.size))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let uploaded_by_seg = Arc::new(std::sync::Mutex::new(initial_uploaded_map));
             let newly_uploaded_bytes = Arc::new(AtomicU64::new(0));
             let upload_started_at: Arc<std::sync::Mutex<Option<Instant>>> =
                 Arc::new(std::sync::Mutex::new(None));
@@ -1337,7 +1346,7 @@ impl JobManager {
                 if let Some((client, peer)) = tg_target {
                     let mgr_ev = manager_blocking.clone();
                     let jid_ev = job_id_blocking.clone();
-                    let done_bytes_ev = Arc::clone(&completed_uploaded_bytes);
+                    let seg_map_ev = Arc::clone(&uploaded_by_seg);
                     let net_bytes_ev = Arc::clone(&newly_uploaded_bytes);
                     let net_start_ev = Arc::clone(&upload_started_at);
                     let last_part_emit = Arc::new(std::sync::Mutex::new(Instant::now()));
@@ -1354,7 +1363,7 @@ impl JobManager {
                         encrypted,
                         workers: workers.clamp(1, 16),
                         catalog: Some(catalog_blocking.clone()),
-                        cancel: Some(cancel_blocking),
+                        cancel: Some(cancel_blocking.clone()),
                         cancel_notify: Some(cancel_notify_blocking),
                         on_event: Some(Arc::new(move |ev| match ev {
                             SegmentUploadEvent::PartProgress {
@@ -1374,8 +1383,16 @@ impl JobManager {
                                     let mut g = net_start_ev.lock().unwrap();
                                     *g.get_or_insert_with(Instant::now)
                                 };
-                                let total_uploaded =
-                                    done_bytes_ev.load(Ordering::Relaxed) + segment_bytes_sent;
+                                let (completed_count, done_other_bytes) = {
+                                    let m = seg_map_ev.lock().unwrap();
+                                    let others: u64 = m
+                                        .iter()
+                                        .filter(|(&k, _)| k != segment_index)
+                                        .map(|(_, &v)| v)
+                                        .sum();
+                                    (m.len() as u32, others)
+                                };
+                                let total_uploaded = done_other_bytes + segment_bytes_sent;
                                 let net_sent =
                                     net_bytes_ev.load(Ordering::Relaxed) + segment_bytes_sent;
                                 let net_elapsed = net_start.elapsed().as_secs_f64().max(0.1);
@@ -1398,6 +1415,7 @@ impl JobManager {
                                         (segment_total_bytes / (1024 * 1024)).max(1)
                                     );
                                     j.current_segment = segment_index;
+                                    j.segments_completed = completed_count;
                                     j.active_segment_index = segment_index;
                                     j.active_segment_sent = segment_bytes_sent;
                                     j.active_segment_total = segment_total_bytes;
@@ -1407,23 +1425,49 @@ impl JobManager {
                                     if segment_index as usize > j.total_segments {
                                         j.total_segments = segment_index as usize;
                                     }
+                                    if completed_count as usize > j.total_segments {
+                                        j.total_segments = completed_count as usize;
+                                    }
                                 });
                             }
                             SegmentUploadEvent::SegmentResumed {
                                 segment_index,
+                                bytes,
                                 ..
                             } => {
-                                // bytes/segments_completed were already restored from checkpoint
-                                // when the job was created; only mark this segment as resumed.
+                                let (completed_count, total_uploaded) = {
+                                    let mut m = seg_map_ev.lock().unwrap();
+                                    m.entry(segment_index).or_insert(bytes);
+                                    (m.len() as u32, m.values().sum::<u64>())
+                                };
                                 mgr_ev.update(&jid_ev, |j| {
                                     j.stage = "resuming".into();
                                     j.current_segment = segment_index;
+                                    j.segments_completed = completed_count;
+                                    j.bytes_uploaded = total_uploaded;
                                     j.resumed_segments += 1;
                                     j.active_segment_index = segment_index;
                                     j.active_segment_sent = 0;
                                     j.active_segment_total = 0;
                                     j.phase = format!(
                                         "Đã nối tiếp mảnh #{segment_index:03} từ checkpoint (bỏ qua upload)"
+                                    );
+                                    if completed_count as usize > j.total_segments {
+                                        j.total_segments = completed_count as usize;
+                                    }
+                                });
+                            }
+                            SegmentUploadEvent::SegmentInvalidated { from_index } => {
+                                let (completed_count, total_uploaded) = {
+                                    let mut m = seg_map_ev.lock().unwrap();
+                                    m.retain(|&k, _| k < from_index);
+                                    (m.len() as u32, m.values().sum::<u64>())
+                                };
+                                mgr_ev.update(&jid_ev, |j| {
+                                    j.segments_completed = completed_count;
+                                    j.bytes_uploaded = total_uploaded;
+                                    j.phase = format!(
+                                        "Mảnh #{from_index:03} đã thay đổi so với checkpoint — đang tải lại từ mảnh này..."
                                     );
                                 });
                             }
@@ -1432,8 +1476,11 @@ impl JobManager {
                                 bytes,
                                 ..
                             } => {
-                                let total_uploaded =
-                                    done_bytes_ev.fetch_add(bytes, Ordering::Relaxed) + bytes;
+                                let (completed_count, total_uploaded) = {
+                                    let mut m = seg_map_ev.lock().unwrap();
+                                    m.insert(segment_index, bytes);
+                                    (m.len() as u32, m.values().sum::<u64>())
+                                };
                                 let net_sent =
                                     net_bytes_ev.fetch_add(bytes, Ordering::Relaxed) + bytes;
                                 let net_speed = {
@@ -1449,7 +1496,7 @@ impl JobManager {
                                 mgr_ev.update(&jid_ev, |j| {
                                     j.stage = "packing".into();
                                     j.current_segment = segment_index;
-                                    j.segments_completed += 1;
+                                    j.segments_completed = completed_count;
                                     j.bytes_uploaded = total_uploaded;
                                     j.active_segment_index = segment_index;
                                     j.active_segment_sent = 0;
@@ -1459,6 +1506,9 @@ impl JobManager {
                                     j.phase = format!(
                                         "Đã lưu xong mảnh #{segment_index:03} · đang chuẩn bị mảnh tiếp theo..."
                                     );
+                                    if completed_count as usize > j.total_segments {
+                                        j.total_segments = completed_count as usize;
+                                    }
                                 });
                             }
                             SegmentUploadEvent::FloodWait { secs } => {
@@ -1491,14 +1541,17 @@ impl JobManager {
                     let dest_dir = local_root.join(format!("{}_{}", archive_name, unix_now()));
                     let mgr_ev = manager_blocking.clone();
                     let jid_ev = job_id_blocking.clone();
-                    let done_bytes_ev = Arc::clone(&completed_uploaded_bytes);
+                    let seg_map_ev = Arc::clone(&uploaded_by_seg);
                     let sink = DiskSegmentSink::new(dest_dir.clone(), archive_name.clone())?
                         .with_callback(move |idx, bytes, _| {
-                            let total_written =
-                                done_bytes_ev.fetch_add(bytes, Ordering::Relaxed) + bytes;
+                            let (completed_count, total_written) = {
+                                let mut m = seg_map_ev.lock().unwrap();
+                                m.insert(idx, bytes);
+                                (m.len() as u32, m.values().sum::<u64>())
+                            };
                             mgr_ev.update(&jid_ev, |j| {
                                 j.current_segment = idx;
-                                j.segments_completed += 1;
+                                j.segments_completed = completed_count;
                                 j.bytes_uploaded = total_written;
                                 j.phase = format!("Đã ghi mảnh #{idx:03} xuống ổ cục bộ");
                             });
@@ -1616,7 +1669,10 @@ impl JobManager {
                         j.result_node_id = Some(node_id);
                     });
                 }
-                Ok(Err(core_archive::error::ArchiveError::Cancelled)) => {
+                Ok(Err(err))
+                    if cancel.load(Ordering::Relaxed)
+                        || matches!(err, core_archive::error::ArchiveError::Cancelled) =>
+                {
                     manager.update(&job_id_task, |j| {
                         j.state = JobState::Cancelled;
                         j.stage = "cancelled".into();

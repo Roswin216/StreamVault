@@ -99,7 +99,19 @@ export const api = {
   // Settings & Storage
   getSettings: () => req<AppSettings>('/api/settings'),
   updateSettings: (patch: SettingsPatch) => jsonReq<AppSettings>('/api/settings', 'PATCH', patch),
-  verifyPin: (pin: string) => jsonReq<{ ok: boolean }>('/api/settings/verify-pin', 'POST', { pin }),
+  verifyPin: async (pin: string): Promise<{ ok: boolean; retry_after_secs?: number }> => {
+    const res = await fetch('/api/settings/verify-pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    })
+    const text = await res.text()
+    try {
+      return JSON.parse(text) as { ok: boolean; retry_after_secs?: number }
+    } catch {
+      return { ok: false }
+    }
+  },
   testNetwork: (payload: {
     proxy_url?: string
     dns_mode?: string

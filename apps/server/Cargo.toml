@@ -13,7 +13,10 @@ core-archive = { path = "../../crates/core-archive" }
 core-catalog = { path = "../../crates/core-catalog" }
 core-telegram = { path = "../../crates/core-telegram" }
 futures-util.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
 mime_guess.workspace = true
+pbkdf2.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true

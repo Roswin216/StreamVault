@@ -8,17 +8,19 @@
 
 <br />
 
-**Zero-disk streaming ZIP64 Telegram Cloud Drive & NTFS-preserving backup engine — built in 100% pure Rust + React 19.**
+**Zero-disk streaming ZIP64 Telegram Cloud Drive & NTFS-preserving backup engine — Pure-Rust Core (no C/SQLite) + React 19 / TypeScript UI.**
 
-[![Version](https://img.shields.io/badge/release-v1.3.7-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
-[![Rust](https://img.shields.io/badge/Rust-100%25%20Pure%20Rust-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![React 19](https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
+[![Version](https://img.shields.io/badge/release-v1.0.6-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
+[![Rust Core](https://img.shields.io/badge/Core-Pure%20Rust%20(No%20C%2FSQLite)-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![React 19](https://img.shields.io/badge/UI-React%2019%20%2B%20TypeScript-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![Windows Native](https://img.shields.io/badge/Windows-WebView2%20Native-0078D6?style=flat-square&logo=windows)](https://github.com/Roswin216/StreamVault/blob/main/apps/desktop/src/main.rs)
 [![License](https://img.shields.io/badge/License-Apache--2.0-2ea44f?style=flat-square)](./LICENSE)
 
-🌐 **Language:** **English** · [Tiếng Việt](./README.vi.md) &nbsp;|&nbsp; 📋 [Changelog (EN)](./CHANGELOG.md) · [Nhật ký (VI)](./CHANGELOG.vi.md)
+🌐 **Language:** **English** · [Tiếng Việt](./README.vi.md) &nbsp;|&nbsp; 📋 [Changelog (EN)](./CHANGELOG.md) · [Nhật ký (VI)](./CHANGELOG.vi.md) &nbsp;|&nbsp; 🔒 [Security](./SECURITY.md) · [Contributing](./CONTRIBUTING.md)
 
 </div>
+
+> **What's new in `v1.0.6`** *(replaces accidental `v1.3.7` tag)*: Seamless borderless Windows Mica/Acrylic titlebar, native app icon sync, in-app GitHub release checker, checkpoint double-counting & pause-as-failed fixes, automatic `FILE_PART_MISSING` part repair, **PBKDF2-HMAC-SHA256** PIN lock with brute-force lockout, **Windows DPAPI** session encryption, loopback `Host`/`Origin` + session-token API guard, and hardened ZIP Slip / reserved-name extraction checks. See [CHANGELOG.md](./CHANGELOG.md).
 
 StreamVault combines a Google-Drive-style visual workspace (drag-and-drop folders, multi-vaults, instant HTTP 206 media streaming, QR/OTP Telegram sign-in, multi-category storage overview, deep Material 3 theming) with **Direct Uncompressed Upload** (2-way compatible with [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) & [`senapati484/teledrive`](https://github.com/senapati484/teledrive)) and a **Zero-Disk Streaming ZIP64** pipeline built specifically for backing up 100+ GB local folders on low-disk-space Windows machines while keeping **100% of NTFS metadata** (`CreationTime`, `LastWriteTime`, `LastAccessTime` at 100-ns precision, Win32 attributes, empty folders, and `\\?\` paths > 260 chars).
 
@@ -63,19 +65,22 @@ flowchart LR
   - Accent-insensitive full-text search (e.g. `"tai lieu du an"` matches `"Tài liệu dự án"`) across both drive items **and** indexed files inside ZIP64 backups without downloading them.
   - Crash-proof **Upload Checkpoints** so interrupted multi-gigabyte Telegram backups resume seamlessly by skipping already-uploaded RAM segments whose SHA-256 matches.
 
-- **100% Pure-Rust Telegram MTProto Engine (`crates/core-telegram`)**
-  - Powered by `grammers-client 0.12` with a pure-Rust atomic JSON session store (zero SQLite / C compiler required).
+- **Pure-Rust Telegram MTProto Engine (`crates/core-telegram`)**
+  - Powered by `grammers-client 0.12` with an atomic JSON session store wrapped in **Windows DPAPI** (`CryptProtectData` / `CryptUnprotectData`, zero SQLite / C compiler required). Legacy plaintext JSON sessions migrate automatically.
   - Supports **QR Code Login** and **Phone + OTP + 2FA Cloud Password**.
-  - `TelegramSegmentSink` streams RAM buffers in parallel **512 KiB** `upload.saveBigFilePart` parts with automatic `FLOOD_WAIT` recovery, exponential retry backoff, and live progress telemetry.
+  - `TelegramSegmentSink` streams RAM buffers in parallel **512 KiB** `upload.saveBigFilePart` parts with automatic `FLOOD_WAIT` recovery, `FILE_PART_MISSING` part repair, exponential retry backoff, and live progress telemetry.
   - **Pinned Catalog Sync**: push & pull your entire virtual drive catalog via a pinned message inside your Telegram vault channel.
 
 - **Direct Uncompressed Upload & Dual TeleDrive Interoperability (`crates/core-telegram/src/interop.rs`)**
   - Upload individual files or full folder trees **uncompressed** directly from disk (512 KiB streaming parts, zero full-file RAM buffer, auto-split > 1,900 MiB).
-  - **2-way compatibility with BOTH [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) (`td1:` media captions) and [`senapati484/teledrive`](https://github.com/senapati484/teledrive) (`teledrive_index gz:` pinned index)**: files uploaded in StreamVault show up & download natively in both apps, and clicking **Scan TeleDrive Channel** imports files uploaded from either app into StreamVault.
+  - **2-way compatibility with BOTH [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) (`td1:` v1/v2 captions) and [`senapati484/teledrive`](https://github.com/senapati484/teledrive) (`teledrive_index gz:` v3 pinned index)**: files uploaded in StreamVault show up & download natively in both apps, and clicking **Scan TeleDrive Channel** imports files uploaded from either app into StreamVault.
+  - *Compatibility & rate-limit note:* Tested against both upstream `main` branches as of December 2026. If either upstream project changes its caption/index schema, or multiple apps overwrite the same pinned index concurrently, run **Scan TeleDrive Channel** to rebuild the local tree. For **tens of thousands of small files**, prefer **Zero-Disk ZIP64 Backup** over Direct Uncompressed Upload to avoid Telegram `FLOOD_WAIT` limits.
 
-- **Native Windows Desktop Client + Deep Customization (`apps/desktop` + `apps/server` + `apps/web` + `apps/cli`)**
-  - **Native Windows App (`StreamVault.exe`)**: Standalone Win32 GUI application (`tao` + embedded WebView2 `wry`, native Windows 11 dark titlebar, taskbar icon, zero CMD console window, in-process Axum HTTP/SSE + `Range` video streaming server).
-  - **Authentic Google Drive / TeleDrive Material 3 UI**: Expressive 9-section Settings (`Account`, `Backup`, `Storage`, `Appearance`, `Playback`, `Notifications`, `Security` with salted SHA-256 PIN lock, `Advanced`, `About`), **12 App Icons**, **10 Material 3 Theme Colors**, **4 Color Styles** (`Vibrant`, `Tonal`, `Expressive`, `Monochrome`), **Light / Dark / AMOLED / System**, **Liquid Glass**, **Compact Layout**, and configurable grid columns.
+- **Native Windows Desktop Client + Security & Deep Customization (`apps/desktop` + `apps/server` + `apps/web` + `apps/cli`)**
+  - **Native Windows App (`StreamVault.exe`)**: Standalone Win32 GUI application (`tao` + embedded WebView2 `wry`, seamless Windows 10/11 Mica/Acrylic borderless titlebar, native icon sync, zero CMD console window, in-process Axum HTTP/SSE + `Range` video streaming server).
+  - **Security Hardening:** Loopback-only (`127.0.0.1`) ephemeral server with `Host` / `Origin` / `Sec-Fetch-Site` validation and random per-launch `HttpOnly; SameSite=Strict` session token, **PBKDF2-HMAC-SHA256** (`600,000` iterations + random salt + 5-attempt lockout) App PIN lock, **Windows DPAPI** session encryption, and ZIP Slip / Windows reserved-name / reparse-point extraction checks (see [SECURITY.md](./SECURITY.md)).
+  - **Authentic Google Drive / TeleDrive Material 3 UI**: Expressive 9-section Settings (`Account`, `Backup`, `Storage`, `Appearance`, `Playback`, `Notifications`, `Security`, `Advanced`, `About`), **12 App Icons**, **10 Material 3 Theme Colors**, **4 Color Styles** (`Vibrant`, `Tonal`, `Expressive`, `Monochrome`), **Light / Dark / AMOLED / System**, **Windows Mica/Acrylic**, **Compact Layout**, and configurable grid columns.
+  - **Backward Compatibility:** Archives, manifests (`format_version: 1`, including legacy `100,000`-iteration PBKDF2 E2EE manifests), `SVEF01` files, and `catalog.json` snapshots from `v0.1.0–v0.2.5` remain readable and extractable in `v1.0.6`.
   - Full development history is tracked in [CHANGELOG.md](./CHANGELOG.md).
 
 ## Workspace Layout
@@ -96,7 +101,12 @@ apps/
 
 ### 1. Download Pre-built Windows Binaries (Recommended)
 
-Download the latest **`StreamVault-v1.3.7-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
+Download the latest **`StreamVault-v1.0.6-windows-x64.zip`** from [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), extract it anywhere (e.g. `C:\Program Files\StreamVault\` or `%LOCALAPPDATA%\StreamVault\`), and double-click **`StreamVault.exe`**.
+
+> **Verify checksum (SmartScreen note):** Release binaries are unsigned, so Windows SmartScreen may warn on first run. Compare against the `SHA256SUMS.txt` attached to every release:
+> ```powershell
+> Get-FileHash .\StreamVault-v1.0.6-windows-x64.zip -Algorithm SHA256
+> ```
 
 Or after building from source, run:
 
@@ -106,9 +116,14 @@ Or after building from source, run:
 
 ### 2. CLI Zero-Disk Backup directly to Telegram
 
+First, obtain your own Telegram `api_id` and `api_hash` at [my.telegram.org](https://my.telegram.org) → **API development tools** (stored locally inside `%APPDATA%\StreamVault\telegram_config.json` after first login).
+
 ```powershell
 # Sign in to Telegram (QR code or Phone + OTP + 2FA)
-.\streamvault-cli.exe login --qr
+.\streamvault-cli.exe login --api-id <YOUR_API_ID> --api-hash "<YOUR_API_HASH>" --qr
+
+# Subsequent logins / sessions reuse saved credentials automatically
+.\streamvault-cli.exe whoami
 
 # (Optional) Create a private Telegram channel as your dedicated backup vault
 .\streamvault-cli.exe vaults --create-channel "StreamVault Storage"
@@ -160,7 +175,7 @@ This project was developed through human–AI collaboration: the author drove th
 
 ## Credits & Inspiration
 
-StreamVault is an independent codebase written from scratch in pure Rust and React 19 (licensed under [Apache-2.0](./LICENSE)), inspired by and designed to interoperate smoothly with two outstanding open-source Telegram Cloud Drive projects:
+StreamVault is an independent codebase written from scratch with a pure-Rust backend/engine/desktop core (zero C/SQLite dependencies) and a React 19 + TypeScript frontend UI (licensed under [Apache-2.0](./LICENSE)), inspired by and designed to interoperate smoothly with two outstanding open-source Telegram Cloud Drive projects:
 
 - [**Mahmud0808/TeleDrive**](https://github.com/Mahmud0808/TeleDrive) — Inspiration for the Expressive Material 3 Settings & Appearance layout (App Icons, Material 3 color palettes), multi-category `StorageBar` breakdown UX, and compatibility with the `td1:` media caption metadata protocol.
 - [**senapati484/teledrive**](https://github.com/senapati484/teledrive) — Inspiration for the clean Google-Drive-style desktop workspace, multi-vault storage analytics, and compatibility with the `teledrive_index gz:` pinned channel index protocol.

@@ -504,8 +504,21 @@ fn write_local_file_header<W: Write>(
     Ok(())
 }
 
-/// Normalize and validate an archive entry path (forward slashes only, no Zip Slip segments).
+/// Normalize and validate an archive entry path (forward slashes only, no Zip Slip segments,
+/// no Windows drive letters/UNC prefixes/ADS streams, and no reserved Windows device names).
 pub fn normalize_archive_path(raw: &str, is_dir: bool) -> Result<String> {
+    if raw.contains('\0') {
+        return Err(ArchiveError::InvalidEntryPath(
+            raw.to_string(),
+            "NUL byte is forbidden".into(),
+        ));
+    }
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return Err(ArchiveError::InvalidEntryPath(
+            raw.to_string(),
+            "UNC/network paths are forbidden".into(),
+        ));
+    }
     let replaced = raw.replace('\\', "/");
     let trimmed = replaced.trim_start_matches('/').trim_end_matches('/');
     if trimmed.is_empty() {
@@ -526,10 +539,16 @@ pub fn normalize_archive_path(raw: &str, is_dir: bool) -> Result<String> {
                 "parent traversal ('..') is forbidden".into(),
             ));
         }
-        if part.contains(':') && clean_parts.is_empty() && part.len() == 2 {
+        if part.contains(':') {
             return Err(ArchiveError::InvalidEntryPath(
                 raw.to_string(),
-                "drive letter prefix is forbidden".into(),
+                "colon (drive letter or alternate data stream) is forbidden".into(),
+            ));
+        }
+        if is_windows_reserved_device_name(part) {
+            return Err(ArchiveError::InvalidEntryPath(
+                raw.to_string(),
+                format!("Windows reserved device name '{part}' is forbidden"),
             ));
         }
         clean_parts.push(part);
@@ -553,4 +572,77 @@ pub fn normalize_archive_path(raw: &str, is_dir: bool) -> Result<String> {
         ));
     }
     Ok(result)
+}
+
+fn is_windows_reserved_device_name(component: &str) -> bool {
+    let trimmed = component.trim_end_matches([' ', '.']);
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_archive_path_blocks_zip_slip_and_windows_hazards() {
+        assert_eq!(
+            normalize_archive_path(r"Tài liệu\năm 2026\report.pdf", false).unwrap(),
+            "Tài liệu/năm 2026/report.pdf"
+        );
+        assert_eq!(
+            normalize_archive_path("folder/.gitignore", false).unwrap(),
+            "folder/.gitignore"
+        );
+        for bad in [
+            "../evil.txt",
+            "a/../../evil.txt",
+            r"a\..\evil.txt",
+            r"C:\Windows\System32\cmd.exe",
+            "C:relative.txt",
+            r"\\server\share\file.txt",
+            "//server/share/file.txt",
+            "notes.txt:Zone.Identifier",
+            "CON",
+            "nul.txt",
+            "dir/COM1.log",
+            "dir/LPT9",
+            "dir/aux .txt",
+            "bad\0name.txt",
+        ] {
+            assert!(
+                normalize_archive_path(bad, false).is_err(),
+                "expected '{bad}' to be rejected"
+            );
+        }
+    }
 }

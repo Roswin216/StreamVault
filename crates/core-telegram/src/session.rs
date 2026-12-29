@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use grammers_session::types::{
     ChannelState, DcOption, PeerId, PeerInfo, UpdateState, UpdatesState,
 };
@@ -9,6 +10,8 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+
+const DPAPI_PREFIX: &str = "SVDPAPI1:";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PersistedSession {
@@ -78,22 +81,41 @@ impl JsonFileSession {
                 fs::create_dir_all(parent)?;
             }
         }
+        let mut migrate_legacy_plaintext = false;
         let session_data = if path.exists() {
-            match fs::read_to_string(&path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<PersistedSession>(&s).ok())
-            {
-                Some(persisted) => SessionData::from(persisted),
+            match fs::read_to_string(&path).ok() {
+                Some(raw) => {
+                    let trimmed = raw.trim();
+                    let json_opt = if let Some(b64) = trimmed.strip_prefix(DPAPI_PREFIX) {
+                        unprotect_session_bytes(b64).and_then(|bytes| String::from_utf8(bytes).ok())
+                    } else {
+                        migrate_legacy_plaintext = cfg!(windows);
+                        Some(raw)
+                    };
+                    match json_opt.and_then(|s| serde_json::from_str::<PersistedSession>(&s).ok()) {
+                        Some(persisted) => SessionData::from(persisted),
+                        None => {
+                            migrate_legacy_plaintext = false;
+                            SessionData::default()
+                        }
+                    }
+                }
                 None => SessionData::default(),
             }
         } else {
             SessionData::default()
         };
 
-        Ok(Self {
+        let store = Self {
             path,
             data: Mutex::new(session_data),
-        })
+        };
+        if migrate_legacy_plaintext {
+            if let Ok(guard) = store.data.lock() {
+                let _ = store.persist(&guard);
+            }
+        }
+        Ok(store)
     }
 
     pub fn path(&self) -> &Path {
@@ -116,8 +138,9 @@ impl JsonFileSession {
 
     fn persist(&self, data: &SessionData) -> Result<(), JsonSessionError> {
         let persisted = PersistedSession::from(data);
-        let bytes = serde_json::to_vec_pretty(&persisted)
+        let raw_json = serde_json::to_vec_pretty(&persisted)
             .map_err(|e| JsonSessionError::Io(e.to_string()))?;
+        let bytes = protect_session_bytes(&raw_json).unwrap_or(raw_json);
         let tmp = self.path.with_extension("json.tmp");
         {
             let mut file = File::create(&tmp).map_err(|e| JsonSessionError::Io(e.to_string()))?;
@@ -220,5 +243,168 @@ impl Session for JsonFileSession {
             }
             self.persist(&data)
         })
+    }
+}
+
+#[cfg(windows)]
+fn protect_session_bytes(plaintext: &[u8]) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32", kind = "raw-dylib")]
+    extern "system" {
+        fn CryptProtectData(
+            data_in: *const DataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    extern "system" {
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+    let input = DataBlob {
+        cb_data: plaintext.len().try_into().ok()?,
+        pb_data: plaintext.as_ptr() as *mut u8,
+    };
+    let mut output = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok == 0 || output.pb_data.is_null() {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) };
+    let mut envelope = String::with_capacity(DPAPI_PREFIX.len() + slice.len() * 2);
+    envelope.push_str(DPAPI_PREFIX);
+    envelope.push_str(&BASE64_STD.encode(slice));
+    unsafe {
+        LocalFree(output.pb_data.cast::<c_void>());
+    }
+    Some(envelope.into_bytes())
+}
+
+#[cfg(windows)]
+fn unprotect_session_bytes(b64: &str) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32", kind = "raw-dylib")]
+    extern "system" {
+        fn CryptUnprotectData(
+            data_in: *const DataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    extern "system" {
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+    let encrypted = BASE64_STD.decode(b64.trim()).ok()?;
+    let input = DataBlob {
+        cb_data: encrypted.len().try_into().ok()?,
+        pb_data: encrypted.as_ptr() as *mut u8,
+    };
+    let mut output = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptUnprotectData(
+            &input,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok == 0 || output.pb_data.is_null() {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) };
+    let plain = slice.to_vec();
+    unsafe {
+        LocalFree(output.pb_data.cast::<c_void>());
+    }
+    Some(plain)
+}
+
+#[cfg(not(windows))]
+fn protect_session_bytes(_plaintext: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(windows))]
+fn unprotect_session_bytes(_b64: &str) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn dpapi_wraps_session_and_migrates_legacy_plaintext() {
+        let dir =
+            std::env::temp_dir().join(format!("streamvault_sess_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("telegram_session.json");
+
+        let legacy = serde_json::json!({
+            "home_dc": 5,
+            "dc_options": {},
+            "peer_infos": [],
+            "updates_state": { "pts": 0, "qts": 0, "date": 0, "seq": 0, "channels": [] }
+        });
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let store = JsonFileSession::open(&path).unwrap();
+        assert_eq!(store.home_dc_id().unwrap(), 5);
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(on_disk.starts_with(DPAPI_PREFIX));
+
+        let reopened = JsonFileSession::open(&path).unwrap();
+        assert_eq!(reopened.home_dc_id().unwrap(), 5);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

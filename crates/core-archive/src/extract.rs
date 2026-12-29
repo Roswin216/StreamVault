@@ -8,8 +8,8 @@ use crate::crypto::{SegmentCrypto, AES_GCM_TAG_LEN};
 use crate::error::{ArchiveError, Result};
 use crate::manifest::{to_hex_lower, ArchiveManifest};
 use crate::ntfs::{
-    decode_ntfs_extra_field, restore_entry_metadata, to_extended_path, EntryMetadata,
-    NtfsTimestamps, WIN32_ATTR_DIRECTORY,
+    decode_ntfs_extra_field, is_symlink_or_reparse_point, restore_entry_metadata, to_extended_path,
+    EntryMetadata, NtfsTimestamps, WIN32_ATTR_DIRECTORY,
 };
 use crate::zip64::{
     normalize_archive_path, EXTRA_ID_ZIP64, SIG_CENTRAL_DIR_HEADER, SIG_EOCD,
@@ -742,8 +742,15 @@ pub fn extract_zip64_reader<R: Read + Seek>(
     // Defer directory metadata restoration until AFTER all files are extracted,
     // applied deepest-first so creating children never overwrites parent directory mtime.
     let mut dir_metadata_queue: Vec<(usize, PathBuf, EntryMetadata)> = Vec::new();
+    let root_ext = to_extended_path(output_dir)?;
 
     for entry in &entries {
+        if entry.name.starts_with('/') || entry.name.starts_with('\\') {
+            return Err(ArchiveError::InvalidEntryPath(
+                entry.name.clone(),
+                "absolute or rooted path is forbidden during extraction".into(),
+            ));
+        }
         let safe_rel = normalize_archive_path(&entry.name, entry.is_dir)?;
         let rel_no_slash = safe_rel.trim_end_matches('/');
         let mut target_path = output_dir.to_path_buf();
@@ -751,6 +758,21 @@ pub fn extract_zip64_reader<R: Read + Seek>(
         for comp in rel_no_slash.split('/') {
             target_path.push(comp);
             depth += 1;
+            let comp_ext = to_extended_path(&target_path)?;
+            if !comp_ext.starts_with(&root_ext) {
+                return Err(ArchiveError::InvalidEntryPath(
+                    entry.name.clone(),
+                    "extraction path escaped target directory".into(),
+                ));
+            }
+            if let Ok(existing_meta) = fs::symlink_metadata(&comp_ext) {
+                if is_symlink_or_reparse_point(&existing_meta) {
+                    return Err(ArchiveError::InvalidEntryPath(
+                        entry.name.clone(),
+                        "refusing to traverse or overwrite symlink / NTFS reparse point".into(),
+                    ));
+                }
+            }
         }
         let target_ext = to_extended_path(&target_path)?;
 

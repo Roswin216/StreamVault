@@ -56,6 +56,9 @@ pub enum SegmentUploadEvent {
         bytes: u64,
         sha256: String,
     },
+    /// Checkpoint segment at `from_index` diverged from the current byte stream; stale
+    /// segments at or after `from_index` were discarded and will be re-uploaded.
+    SegmentInvalidated { from_index: u32 },
     /// Telegram returned `FLOOD_WAIT`; sleeping for `secs` seconds before retry.
     FloodWait { secs: u64 },
 }
@@ -77,6 +80,7 @@ fn is_non_retryable_rpc(name: &str) -> bool {
             | "FILE_PARTS_INVALID"
             | "FILE_PART_SIZE_INVALID"
             | "FILE_PART_EMPTY"
+            | "FILE_PART_MISSING"
             | "MESSAGE_TOO_LONG"
             | "MEDIA_CAPTION_TOO_LONG"
             | "AUTH_KEY_UNREGISTERED"
@@ -197,7 +201,12 @@ pub async fn invoke_with_retry_full<R: tl::RemoteCall>(
     }
 }
 
-async fn send_message_with_retry(
+enum SendMediaError {
+    PartMissing(u32),
+    Other(TelegramError),
+}
+
+async fn send_message_attempt(
     client: &Client,
     peer: PeerRef,
     caption: &str,
@@ -205,11 +214,11 @@ async fn send_message_with_retry(
     cancel: &Option<Arc<AtomicBool>>,
     cancel_notify: &Option<Arc<Notify>>,
     on_flood: &Option<Arc<dyn Fn(u64) + Send + Sync>>,
-) -> Result<i32> {
+) -> std::result::Result<i32, SendMediaError> {
     let mut attempt = 0usize;
     loop {
         if is_cancelled(cancel) {
-            return Err(TelegramError::Cancelled);
+            return Err(SendMediaError::Other(TelegramError::Cancelled));
         }
         let msg_req = InputMessage::new()
             .text(caption.to_string())
@@ -217,7 +226,9 @@ async fn send_message_with_retry(
             .silent(true);
         let send_res = tokio::select! {
             biased;
-            _ = wait_cancelled(cancel, cancel_notify) => return Err(TelegramError::Cancelled),
+            _ = wait_cancelled(cancel, cancel_notify) => {
+                return Err(SendMediaError::Other(TelegramError::Cancelled));
+            }
             res = client.send_message(peer, msg_req) => res,
         };
         match send_res {
@@ -233,24 +244,205 @@ async fn send_message_with_retry(
                 if let Some(cb) = on_flood.as_ref() {
                     cb(wait_secs);
                 }
-                sleep_cancellable(Duration::from_secs(wait_secs), cancel, cancel_notify).await?;
+                sleep_cancellable(Duration::from_secs(wait_secs), cancel, cancel_notify)
+                    .await
+                    .map_err(SendMediaError::Other)?;
+            }
+            Err(InvocationError::Rpc(rpc)) if rpc.name == "FILE_PART_MISSING" => {
+                let missing = rpc.value.unwrap_or(0);
+                warn!("Telegram FILE_PART_MISSING (value: {missing}) on send_message");
+                return Err(SendMediaError::PartMissing(missing));
             }
             Err(InvocationError::Rpc(rpc)) if is_non_retryable_rpc(&rpc.name) => {
-                return Err(TelegramError::Rpc(InvocationError::Rpc(rpc).to_string()));
+                return Err(SendMediaError::Other(TelegramError::Rpc(
+                    InvocationError::Rpc(rpc).to_string(),
+                )));
             }
             Err(err) => {
                 attempt += 1;
                 if attempt >= MAX_RPC_ATTEMPTS {
-                    return Err(TelegramError::Rpc(err.to_string()));
+                    return Err(SendMediaError::Other(TelegramError::Rpc(err.to_string())));
                 }
                 sleep_cancellable(
                     Duration::from_secs(1u64 << attempt.min(4)),
                     cancel,
                     cancel_notify,
                 )
-                .await?;
+                .await
+                .map_err(SendMediaError::Other)?;
             }
         }
+    }
+}
+
+async fn send_message_with_retry(
+    client: &Client,
+    peer: PeerRef,
+    caption: &str,
+    uploaded: &Uploaded,
+    cancel: &Option<Arc<AtomicBool>>,
+    cancel_notify: &Option<Arc<Notify>>,
+    on_flood: &Option<Arc<dyn Fn(u64) + Send + Sync>>,
+) -> Result<i32> {
+    send_message_attempt(
+        client,
+        peer,
+        caption,
+        uploaded,
+        cancel,
+        cancel_notify,
+        on_flood,
+    )
+    .await
+    .map_err(|e| match e {
+        SendMediaError::Other(err) => err,
+        SendMediaError::PartMissing(part) => TelegramError::Rpc(format!(
+            "rpc error 400: FILE_PART_MISSING caused by messages.sendMedia (value: {part})"
+        )),
+    })
+}
+
+async fn reupload_single_part(
+    client: &Client,
+    uploaded: &Uploaded,
+    data: &[u8],
+    part_idx: usize,
+    cancel: &Option<Arc<AtomicBool>>,
+    cancel_notify: &Option<Arc<Notify>>,
+    on_flood: &Option<Arc<dyn Fn(u64) + Send + Sync>>,
+) -> Result<()> {
+    let total_parts = data.len().div_ceil(MTPROTO_PART_SIZE).max(1);
+    if part_idx >= total_parts {
+        return Ok(());
+    }
+    let start = part_idx * MTPROTO_PART_SIZE;
+    let end = (start + MTPROTO_PART_SIZE).min(data.len());
+    let chunk = data[start..end].to_vec();
+
+    match &uploaded.raw {
+        tl::enums::InputFile::Big(big) => {
+            let req = tl::functions::upload::SaveBigFilePart {
+                file_id: big.id,
+                file_part: part_idx as i32,
+                file_total_parts: big.parts,
+                bytes: chunk,
+            };
+            let ok = invoke_with_retry_full(client, &req, cancel, cancel_notify, on_flood).await?;
+            if !ok {
+                return Err(TelegramError::Rpc(format!(
+                    "repair saveBigFilePart returned false on part {part_idx}/{}",
+                    big.parts
+                )));
+            }
+        }
+        tl::enums::InputFile::File(small) => {
+            let req = tl::functions::upload::SaveFilePart {
+                file_id: small.id,
+                file_part: part_idx as i32,
+                bytes: chunk,
+            };
+            let ok = invoke_with_retry_full(client, &req, cancel, cancel_notify, on_flood).await?;
+            if !ok {
+                return Err(TelegramError::Rpc(format!(
+                    "repair saveFilePart returned false on part {part_idx}/{}",
+                    small.parts
+                )));
+            }
+        }
+        tl::enums::InputFile::StoryDocument(_) => {
+            return Err(TelegramError::Rpc(
+                "cannot repair part on InputFile::StoryDocument".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Send an uploaded RAM buffer to Telegram, automatically repairing `FILE_PART_MISSING`
+/// by re-uploading the dropped 512 KiB part(s) (both 0-based and 1-based candidate indexes)
+/// and falling back to one full fresh re-upload if Telegram expired the whole upload session.
+#[allow(clippy::too_many_arguments)]
+async fn upload_and_send_with_part_repair(
+    client: &Client,
+    peer: PeerRef,
+    file_name: &str,
+    caption: &str,
+    data: &[u8],
+    workers: usize,
+    cancel: &Option<Arc<AtomicBool>>,
+    cancel_notify: &Option<Arc<Notify>>,
+    on_flood: &Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    on_progress: impl Fn(u64, u64) + Send + Sync,
+) -> Result<i32> {
+    let mut full_upload_attempt = 0usize;
+    loop {
+        let uploaded = upload_bytes_concurrent_notified(
+            client,
+            file_name.to_string(),
+            data,
+            workers,
+            cancel.clone(),
+            cancel_notify.clone(),
+            on_flood.clone(),
+            &on_progress,
+        )
+        .await?;
+
+        let mut repair_round = 0usize;
+        loop {
+            match send_message_attempt(
+                client,
+                peer,
+                caption,
+                &uploaded,
+                cancel,
+                cancel_notify,
+                on_flood,
+            )
+            .await
+            {
+                Ok(msg_id) => return Ok(msg_id),
+                Err(SendMediaError::Other(err)) => return Err(err),
+                Err(SendMediaError::PartMissing(raw_part)) => {
+                    if repair_round >= 4 {
+                        if full_upload_attempt == 0 {
+                            warn!("FILE_PART_MISSING persisted after {repair_round} repairs; performing 1 fresh full segment upload");
+                            break;
+                        }
+                        return Err(TelegramError::Rpc(format!(
+                            "rpc error 400: FILE_PART_MISSING caused by messages.sendMedia (value: {raw_part})"
+                        )));
+                    }
+                    repair_round += 1;
+                    // Telegram reports part numbers either 1-based or 0-based depending on endpoint;
+                    // re-uploading both candidates costs at most 1 MiB and guarantees the hole is filled.
+                    let idx = raw_part as usize;
+                    if idx > 0 {
+                        reupload_single_part(
+                            client,
+                            &uploaded,
+                            data,
+                            idx - 1,
+                            cancel,
+                            cancel_notify,
+                            on_flood,
+                        )
+                        .await?;
+                    }
+                    reupload_single_part(
+                        client,
+                        &uploaded,
+                        data,
+                        idx,
+                        cancel,
+                        cancel_notify,
+                        on_flood,
+                    )
+                    .await?;
+                }
+            }
+        }
+        full_upload_attempt += 1;
     }
 }
 
@@ -991,6 +1183,18 @@ impl SegmentSink for TelegramSegmentSink {
                         }
                         return Ok(Some(format!("tg:{msg_id}:{file_name}")));
                     }
+                } else {
+                    // The byte stream diverged from the saved checkpoint at `index`.
+                    // Purge stale checkpoint records from `index` onward so totals stay exact.
+                    warn!(
+                        "Checkpoint segment #{index:03} SHA-256 mismatch (saved={}.., current={}..) — invalidating checkpoint from #{index:03}",
+                        &cp_seg.sha256[..cp_seg.sha256.len().min(12)],
+                        &plain_sha256[..plain_sha256.len().min(12)]
+                    );
+                    let _ = catalog.invalidate_checkpoint_from(&self.cfg.job_key, index);
+                    if let Some(cb) = self.cfg.on_event.as_ref() {
+                        cb(SegmentUploadEvent::SegmentInvalidated { from_index: index });
+                    }
                 }
             }
         }
@@ -1021,14 +1225,16 @@ impl SegmentSink for TelegramSegmentSink {
             .cfg
             .runtime
             .block_on(async move {
-                let uploaded = upload_bytes_concurrent_notified(
+                upload_and_send_with_part_repair(
                     &client,
-                    fname_for_upload,
+                    peer,
+                    &fname_for_upload,
+                    &caption,
                     data,
                     workers,
-                    cancel.clone(),
-                    cancel_notify.clone(),
-                    on_flood.clone(),
+                    &cancel,
+                    &cancel_notify,
+                    &on_flood,
                     move |sent, total| {
                         if let Some(cb) = on_event.as_ref() {
                             cb(SegmentUploadEvent::PartProgress {
@@ -1038,17 +1244,6 @@ impl SegmentSink for TelegramSegmentSink {
                             });
                         }
                     },
-                )
-                .await?;
-
-                send_message_with_retry(
-                    &client,
-                    peer,
-                    &caption,
-                    &uploaded,
-                    &cancel,
-                    &cancel_notify,
-                    &on_flood,
                 )
                 .await
             })

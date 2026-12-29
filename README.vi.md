@@ -8,17 +8,19 @@
 
 <br />
 
-**Ổ đĩa đám mây Telegram & công cụ sao lưu Streaming ZIP64 không tốn ổ tạm, giữ nguyên 100% metadata Windows NTFS — viết bằng 100% Pure Rust + React 19.**
+**Ổ đĩa đám mây Telegram & công cụ sao lưu Streaming ZIP64 không tốn ổ tạm, giữ nguyên 100% metadata Windows NTFS — Lõi Pure Rust (không C/SQLite) + Giao diện React 19 / TypeScript.**
 
-[![Phiên bản](https://img.shields.io/badge/release-v1.3.7-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
-[![Rust](https://img.shields.io/badge/Rust-100%25%20Pure%20Rust-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![React 19](https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
+[![Phiên bản](https://img.shields.io/badge/release-v1.0.6-0b57d0?style=flat-square)](https://github.com/Roswin216/StreamVault/releases)
+[![Rust Core](https://img.shields.io/badge/Lõi-Pure%20Rust%20(Không%20C%2FSQLite)-000000?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![React 19](https://img.shields.io/badge/UI-React%2019%20%2B%20TypeScript-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![Windows Native](https://img.shields.io/badge/Windows-WebView2%20Native-0078D6?style=flat-square&logo=windows)](https://github.com/Roswin216/StreamVault/blob/main/apps/desktop/src/main.rs)
 [![Giấy phép](https://img.shields.io/badge/License-Apache--2.0-2ea44f?style=flat-square)](./LICENSE)
 
-🌐 **Ngôn ngữ:** [English](./README.md) · **Tiếng Việt** &nbsp;|&nbsp; 📋 [Changelog (EN)](./CHANGELOG.md) · [Nhật ký (VI)](./CHANGELOG.vi.md)
+🌐 **Ngôn ngữ:** [English](./README.md) · **Tiếng Việt** &nbsp;|&nbsp; 📋 [Changelog (EN)](./CHANGELOG.md) · [Nhật ký (VI)](./CHANGELOG.vi.md) &nbsp;|&nbsp; 🔒 [Bảo mật](./SECURITY.md) · [Đóng góp](./CONTRIBUTING.md)
 
 </div>
+
+> **Điểm mới ở `v1.0.6`** *(thay thế tag `v1.3.7` bị đánh nhầm)*: Thanh tiêu đề Windows Mica/Acrylic liền mạch không viền đen, đồng bộ icon app native, kiểm tra cập nhật trong ứng dụng, sửa lỗi cộng dồn checkpoint & bấm Tạm dừng báo `failed`, tự tải bù `FILE_PART_MISSING`, khóa PIN **PBKDF2-HMAC-SHA256** kèm chống dò mã, mã hóa session bằng **Windows DPAPI**, bảo vệ Axum API nội bộ bằng `Host`/`Origin` + token ngẫu nhiên, và kiểm tra chặn ZIP Slip / tên thiết bị Windows. Chi tiết tại [CHANGELOG.vi.md](./CHANGELOG.vi.md).
 
 StreamVault kết hợp trải nghiệm ổ đĩa đám mây kiểu Google Drive (kéo-thả thư mục, đa kho lưu trữ, xem trước ảnh/video HTTP 206 Range, đăng nhập Telegram QR/OTP, tổng quan bộ nhớ đa màu, tùy biến giao diện Material 3 sâu) với chế độ **Tải tệp/thư mục không nén** (tương thích 2 chiều với [`Mahmud0808/TeleDrive`](https://github.com/Mahmud0808/TeleDrive) & [`senapati484/teledrive`](https://github.com/senapati484/teledrive)) và động cơ **Zero-Disk Streaming ZIP64** chuyên sao lưu thư mục 100+ GB trên máy Windows ít dung lượng trống mà vẫn giữ nguyên **100% metadata NTFS** (`CreationTime`, `LastWriteTime`, `LastAccessTime` chính xác 100 ns, thuộc tính ẩn/hệ thống, thư mục rỗng và đường dẫn dài `\\?\` > 260 ký tự).
 
@@ -56,16 +58,29 @@ flowchart LR
   - **Smart Codec & AES-256-GCM E2EE:** tự chọn `Store` cho ảnh/video/file nén và `Deflate` cho văn bản/DB; tùy chọn mã hóa đầu cuối từng mảnh (hỗ trợ tạm dừng & nối tiếp bất cứ lúc nào nhờ lưu `salt`/`nonce_prefix` trong checkpoint).
 - **Tải tệp / thư mục không nén & Tương thích 2 chiều TeleDrive (`crates/core-telegram/src/interop.rs`)**
   - Upload thẳng từng tệp hoặc cây thư mục không nén ZIP (stream 512 KiB, tự chia mảnh khi file > 1,900 MiB).
-  - Tự ghi caption chuẩn `td1:` của **Mahmud0808/TeleDrive** và tự cập nhật chỉ mục ghim `teledrive_index gz:` của **senapati484/teledrive**, kèm nút **Quét & đồng bộ TeleDrive** 1 chạm.
-- **Ứng dụng Windows Native & Tùy biến sâu (`apps/desktop`, `apps/web`, `apps/server`, `apps/cli`)**
-  - File chạy độc lập **`StreamVault.exe`** (`tao` + `wry` WebView2), không hiện cửa sổ CMD.
-  - Thanh tiến độ 2 tầng + ETA chính xác, tạm dừng & tiếp tục checkpoint 1 chạm, **Tổng quan bộ nhớ** đa màu, 9 mục Cài đặt, **12 App Icons**, **10 màu Material 3**, **4 phong cách màu**, **Light / Dark / AMOLED**, **Liquid Glass** và khóa ứng dụng bằng **mã PIN**.
+  - Tự ghi caption chuẩn `td1:` (v1/v2) của **Mahmud0808/TeleDrive** và tự cập nhật chỉ mục ghim `teledrive_index gz:` (v3) của **senapati484/teledrive**, kèm nút **Quét & đồng bộ TeleDrive** 1 chạm.
+  - *Lưu ý tương thích & giới hạn tốc độ:* Đã kiểm thử với nhánh `main` của cả 2 repo gốc đến tháng 12/2026; nếu upstream đổi schema hoặc ghi đè pinned index đồng thời, hãy bấm **Quét kênh TeleDrive** để đồng bộ lại. Khi đẩy **hàng chục nghìn file nhỏ**, nên dùng **Backup ZIP64** thay vì Direct Uncompressed để tránh bị Telegram giới hạn `FLOOD_WAIT`.
+- **Ứng dụng Windows Native, Bảo mật & Tùy biến sâu (`apps/desktop`, `apps/web`, `apps/server`, `apps/cli`)**
+  - File chạy độc lập **`StreamVault.exe`** (`tao` + `wry` WebView2), thanh tiêu đề Mica/Acrylic liền mạch trên Windows 10/11, đồng bộ icon app native, không hiện cửa sổ CMD.
+  - **Bảo mật:** Session Telegram bọc bằng **Windows DPAPI** (`SVDPAPI1:`), khóa PIN **PBKDF2-HMAC-SHA256** (`600,000` vòng + salt ngẫu nhiên + khóa tạm sau 5 lần sai), API nội bộ chỉ bind `127.0.0.1` kèm kiểm tra `Host`/`Origin` + token phiên ngẫu nhiên (`HttpOnly; SameSite=Strict`), và chặn ZIP Slip / tên thiết bị Windows / reparse point (xem [SECURITY.md](./SECURITY.md)).
+  - **Tương thích ngược:** Toàn bộ bản sao lưu, manifest (`format_version: 1`, gồm cả E2EE PBKDF2 `100,000` vòng cũ), tệp `SVEF01` và snapshot `catalog.json` từ `v0.1.0–v0.2.5` vẫn tải, giải mã và giải nén bình thường trên `v1.0.6`.
+  - Thanh tiến độ 2 tầng + ETA chính xác, tạm dừng & tiếp tục checkpoint không cộng trùng, tự tải bù `FILE_PART_MISSING`, **Tổng quan bộ nhớ** đa màu, 9 mục Cài đặt, **12 App Icons**, **10 màu Material 3**, **4 phong cách màu**, **Light / Dark / AMOLED**, **Windows Mica/Acrylic**.
 
 ## Tải về & Khởi chạy nhanh
 
 ### 1. Tải bản đóng gói sẵn cho Windows (Khuyên dùng)
 
-Tải gói **`StreamVault-v1.3.7-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
+Tải gói **`StreamVault-v1.0.6-windows-x64.zip`** tại [**GitHub Releases**](https://github.com/Roswin216/StreamVault/releases/latest), giải nén vào bất kỳ thư mục nào (vd `%LOCALAPPDATA%\StreamVault\`) và mở **`StreamVault.exe`**.
+
+> **Kiểm tra mã băm SHA-256 (lưu ý SmartScreen):** File `.exe` chưa có chữ ký số EV nên Windows SmartScreen có thể cảnh báo lần đầu. Đối chiếu với file `SHA256SUMS.txt` đính kèm trên trang Release:
+> ```powershell
+> Get-FileHash .\StreamVault-v1.0.6-windows-x64.zip -Algorithm SHA256
+> ```
+
+> **Dùng CLI với Telegram:** Lấy `api_id` và `api_hash` của riêng bạn tại [my.telegram.org](https://my.telegram.org) → **API development tools**, sau đó đăng nhập lần đầu bằng:
+> ```powershell
+> .\target\release\streamvault-cli.exe login --api-id <YOUR_API_ID> --api-hash "<YOUR_API_HASH>" --qr
+> ```
 
 ### 2. Hoặc biên dịch trực tiếp từ mã nguồn
 
@@ -88,7 +103,7 @@ Dự án được xây dựng theo hình thức kết hợp giữa người và 
 
 ## Ghi nguồn & Cảm hứng (Credits & Inspiration)
 
-StreamVault được viết mới hoàn toàn từ đầu bằng Pure Rust và React 19 (giấy phép [Apache-2.0](./LICENSE)), lấy cảm hứng thiết kế và xây dựng chuẩn tương thích dữ liệu 2 chiều với 2 dự án mã nguồn mở xuất sắc:
+StreamVault được viết mới hoàn toàn từ đầu với lõi/engine/desktop thuần Rust (không phụ thuộc C/SQLite) và giao diện frontend React 19 + TypeScript (giấy phép [Apache-2.0](./LICENSE)), lấy cảm hứng thiết kế và xây dựng chuẩn tương thích dữ liệu 2 chiều với 2 dự án mã nguồn mở xuất sắc:
 
 - [**Mahmud0808/TeleDrive**](https://github.com/Mahmud0808/TeleDrive) — Cảm hứng về bố cục Cài đặt & Giao diện Material 3 Expressive (App Icons, bảng màu Material 3), thanh `StorageBar` phân loại dung lượng, và tương thích chuẩn caption `td1:`.
 - [**senapati484/teledrive**](https://github.com/senapati484/teledrive) — Cảm hứng về giao diện ổ đĩa phong cách Google Drive gọn gàng, thống kê dung lượng đa kho, và tương thích chuẩn chỉ mục ghim `teledrive_index gz:`.

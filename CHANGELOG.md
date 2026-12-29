@@ -6,18 +6,30 @@ All notable milestones in **StreamVault** are documented chronologically here so
 
 ---
 
-## [v1.3.7] - 2026-12-25 — Seamless Windows Mica/Acrylic Frame, Native Icon Sync & Update Checker
+## [v1.0.6] - 2026-12-29 — Checkpoint & Upload Reliability, Security Hardening & Seamless Windows Frame
+
+> **Note:** An earlier `v1.3.7` tag was published with the wrong version number and replaced by **`v1.0.6`** (with additional bug fixes and security hardening below).
 
 ### Added
 - **Seamless borderless titlebar (`apps/desktop` + `WindowTitlebar.tsx`)**: Replaces Windows 10's opaque black caption bar and protruding side frame with a unified `30px` Acrylic/Mica titlebar while keeping native Aero Snap, drop shadow, maximize work-area sizing, double-click maximize/restore, right-click system menu, and 8-direction resize handles.
 - **Independent Windows Mica / Acrylic toggle**: Uses native `DWMWA_SYSTEMBACKDROP_TYPE` on Windows 11 and falls back to `SetWindowCompositionAttribute` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) on Windows 10.
-- **Native window & taskbar icon sync**: Changing the app icon in Appearance now updates both the window icon and Windows taskbar icon via IPC.
+- **Native window & taskbar icon sync**: Changing the app icon in Appearance updates both the window icon and Windows taskbar icon via IPC.
 - **In-app update checker**: Automatically checks GitHub Releases on launch (silently ignoring offline/rate-limit errors) and supports manual checks with a release-notes dialog.
+- **Community & security docs**: Added `SECURITY.md` and `CONTRIBUTING.md`, updated README wording (`Pure-Rust Core + React 19 / TypeScript UI`), `api_id`/`api_hash` CLI guide, SHA-256 verification steps, interop baseline notes, and `FLOOD_WAIT` guidance.
+
+### Security
+- **App PIN Lock (`apps/server/src/settings.rs`)**: Upgraded from static-salt SHA-256 to **PBKDF2-HMAC-SHA256** (`600,000` iterations, random 16-byte per-PIN salt, constant-time verify) with automatic migration from legacy hashes and exponential brute-force lockout after 5 consecutive failed attempts.
+- **Windows DPAPI session protection (`crates/core-telegram/src/session.rs`)**: Wraps `telegram_session.json` with Windows `CryptProtectData` / `CryptUnprotectData` (`SVDPAPI1:` envelope) and transparently migrates legacy plaintext JSON sessions.
+- **Local Axum HTTP/SSE protection (`apps/server`)**: Enforces loopback `Host` and `Origin` / `Sec-Fetch-Site` validation plus a cryptographically random per-launch session token (`HttpOnly; SameSite=Strict` cookie bootstrapped via `?sv_token=`, immediately stripped from the URL bar).
+- **Archive extraction hardening (`crates/core-archive`)**: Blocks ZIP Slip (`..`), NUL bytes, drive letters and NTFS Alternate Data Streams (`:`), UNC prefixes, Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), and symlinks / NTFS reparse points, with unit tests.
 
 ### Fixed
-- **Windows 10 Acrylic blur & white rectangle**: Fixed the stale pre-maximize white rectangle using `with_no_redirection_bitmap(true)` and restored frosted dark Acrylic blur (`0x78000000`) instead of `0x00000000` (which disabled blur completely on Windows 10 21H2).
+- **Checkpoint double-counting on resume (`apps/server/src/jobs.rs`, `core-catalog`, `core-telegram`)**: Tracked uploaded progress per segment index (`BTreeMap<u32, u64>`) and invalidated stale checkpoint segments from the divergence index onward on SHA-256 mismatch — fixing inflated displays like `65.8 GiB / 39.5 GiB · Seg 65/40` and sidebar `In-progress` totals.
+- **Pause mistakenly shown as `failed` (`core-archive/src/pingpong.rs`, `lib.rs`, `jobs.rs`)**: Preserved `ArchiveError::Cancelled` across the Ping-Pong consumer/producer channel boundary instead of wrapping it into `"I/O error: operation cancelled by user"`.
+- **Automatic `FILE_PART_MISSING` repair (`crates/core-telegram/src/transfer.rs`)**: Detects `FILE_PART_MISSING (value: N)` on `messages.sendMedia`, re-uploads missing 512 KiB part(s) from the in-memory segment buffer, and falls back to one fresh full segment upload if Telegram expired the upload session.
+- **Windows 10 Acrylic blur & white rectangle**: Fixed the stale pre-maximize white rectangle using `with_no_redirection_bitmap(true)` and restored frosted dark Acrylic blur (`0x78000000`) instead of `0x00000000`.
 - **Liquid Glass toggle**: Temporarily locked `disabled` (`false`) with accurate UI copy and disabled cursor while Mica styling is refined.
-- **Checkpoint resume & `FLOOD_WAIT`**: Restored checkpoint upload progress without double-counting resumed segments; surfaced Telegram `FLOOD_WAIT` pauses and reset stale speed readings in direct uploads and CLI.
+- **Backward compatibility verified**: Added regression tests confirming legacy `v0.1.0–v0.2.5` manifests (`100,000`-iteration PBKDF2) and `CatalogSnapshot` JSON (without `purged_*` tombstones and integer `access_hash`) still load, decrypt, and extract cleanly.
 - **Build reliability (`build.ps1`)**: Always rebuilds the React frontend before packaging and uses `--locked` Cargo builds.
 
 ---
