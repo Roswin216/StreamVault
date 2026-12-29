@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/streamvault-banner-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="./docs/assets/streamvault-banner-light.png" />
-  <img src="./docs/assets/streamvault-banner-dark.png" alt="StreamVault — Zero-disk Telegram Cloud Drive for Windows" width="100%" />
+  <img src="./docs/assets/streamvault-banner-dark.png" alt="StreamVault — Zero-disk Telegram Cloud Drive" width="100%" />
 </picture>
 
 <br />
